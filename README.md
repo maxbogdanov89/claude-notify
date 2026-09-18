@@ -219,6 +219,7 @@ WantedBy=default.target
 
 ```
 setup.sh / setup.ps1          run on your LAPTOP: sets up both machines end to end
+pull.sh                       run on your LAPTOP: refresh the project from the dev host
 install.sh / uninstall.sh     run on the DEV HOST: register / remove the hooks
 selftest.sh                   end-to-end check, run on the dev host
 bin/notify.sh                 hook entrypoint (start | done | input)
