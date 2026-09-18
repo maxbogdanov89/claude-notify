@@ -15,10 +15,8 @@ const BACKOFF_MIN_MS = 1000;
 const BACKOFF_MAX_MS = 30000;
 
 let socket = null;
+let connecting = false;
 let backoff = BACKOFF_MIN_MS;
-// Set while we close a socket on purpose, so onclose does not also queue a reconnect and
-// leave us with two live sockets (which would deliver every notification twice).
-let closingOnPurpose = false;
 let lastError = '';
 let lastConnected = 0;
 
@@ -53,31 +51,61 @@ function state() {
   return ['connecting', 'connected', 'closing', 'disconnected'][socket.readyState] || 'unknown';
 }
 
+// Tear a socket down deliberately. Detaching the handlers first is the whole point: a
+// stale onclose firing later would null out `socket` after connect() has already put a NEW
+// socket there, orphaning a live connection that the server still counts as a client. Every
+// reconnect would then leak one more.
+function dropSocket() {
+  const ws = socket;
+  socket = null;
+  if (!ws) return;
+  ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+  try { ws.close(); } catch (err) {}
+}
+
 async function connect() {
+  if (connecting) return;
   if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
     return;
   }
-  const port = await getPort();
+  connecting = true;
+  let port;
+  try {
+    port = await getPort();
+  } finally {
+    connecting = false;
+  }
+  // Another call may have won the race while we were awaiting storage.
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+
   const url = `ws://127.0.0.1:${port}/`;
   log('connecting to', url);
 
+  let ws;
   try {
-    socket = new WebSocket(url);
+    ws = new WebSocket(url);
   } catch (err) {
     lastError = String(err);
     log('constructor threw:', lastError);
     scheduleReconnect();
     return;
   }
+  socket = ws;
 
-  socket.onopen = () => {
+  // Every handler checks it is still the current socket, so a late event from a superseded
+  // connection can never touch shared state.
+  ws.onopen = () => {
+    if (socket !== ws) { try { ws.close(); } catch (err) {} return; }
     backoff = BACKOFF_MIN_MS;
     lastError = '';
     lastConnected = Date.now();
     log('connected');
   };
 
-  socket.onmessage = (event) => {
+  ws.onmessage = (event) => {
+    if (socket !== ws) return;
     let message;
     try {
       message = JSON.parse(event.data);
@@ -90,18 +118,18 @@ async function connect() {
     show(message);
   };
 
-  socket.onclose = (event) => {
+  ws.onclose = (event) => {
+    if (socket !== ws) return;
     log('closed', event.code, event.reason || '');
     lastError = `closed (code ${event.code})`;
     socket = null;
-    if (closingOnPurpose) { closingOnPurpose = false; return; }
     scheduleReconnect();
   };
 
-  socket.onerror = () => {
+  ws.onerror = () => {
+    if (socket !== ws) return;
     lastError = 'connection error — is the SSH local forward up?';
     log(lastError);
-    try { socket?.close(); } catch (err) {}
   };
 }
 
@@ -124,9 +152,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     return true;
   }
   if (msg?.type === 'reconnect') {
-    closingOnPurpose = true;
-    try { socket?.close(); } catch (err) {}
-    socket = null; backoff = BACKOFF_MIN_MS;
+    dropSocket();
+    backoff = BACKOFF_MIN_MS;
     connect().then(() => respond({ ok: true }));
     return true;
   }
@@ -141,12 +168,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'keepalive') connect();
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.port) {
-    closingOnPurpose = true;
-    try { socket?.close(); } catch (err) {}
-    socket = null;
-    connect();
-  }
+  if (changes.port) { dropSocket(); connect(); }
 });
 
 connect();
