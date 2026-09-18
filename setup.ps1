@@ -11,9 +11,6 @@
     5. registers a scheduled task that keeps the SSH tunnel up at logon
     6. copies the browser extension here and tells you where to load it from
 
-  Windows uses the browser transport only. The other transport raises notifications with
-  macOS's osascript and has no Windows equivalent.
-
   Requires the built-in OpenSSH client (Windows 10 1809+): `ssh` and `scp` on PATH.
 
 .PARAMETER DevHost
@@ -54,7 +51,6 @@ foreach ($tool in 'ssh', 'scp') {
 
 Say 'claude-notify setup'
 Note "dev host:   $DevHost"
-Note "transport:  ws (browser extension)"
 Note "remote dir: $RemoteDir"
 if ($DryRun) { Note 'DRY RUN — nothing will be changed' }
 
@@ -79,7 +75,7 @@ Run {
     & ssh $DevHost "mkdir -p $RemoteDir"
     & scp -qr "$stage\*" "${DevHost}:$RemoteDir/"
     Remove-Item -Recurse -Force $stage
-    & ssh $DevHost "chmod +x $RemoteDir/*.sh $RemoteDir/bin/*.sh $RemoteDir/transports/*.sh $RemoteDir/server/*.py"
+    & ssh $DevHost "chmod +x $RemoteDir/*.sh $RemoteDir/bin/*.sh $RemoteDir/tunnel/*.sh $RemoteDir/server/*.py"
 } "would stage the project and scp it to ${DevHost}:$RemoteDir"
 Note 'copied'
 
@@ -90,9 +86,9 @@ Note 'hooks registered in ~/.claude/settings.json'
 
 # ── 4. remote config ────────────────────────────────────────────────────────
 Say '4/6  writing the remote config'
-$sed = "sed -i.bak -e 's|^TRANSPORT=.*|TRANSPORT=\""ws\""|' -e 's|^WS_PORT=.*|WS_PORT=\""$LocalPort\""|' $RemoteDir/config.env"
-Run { & ssh $DevHost $sed } "would set TRANSPORT=ws and WS_PORT=$LocalPort"
-Note "transport=ws, ws port=$LocalPort"
+$sed = "sed -i.bak 's|^WS_PORT=.*|WS_PORT=\""$LocalPort\""|' $RemoteDir/config.env"
+Run { & ssh $DevHost $sed } "would set WS_PORT=$LocalPort"
+Note "ws port=$LocalPort"
 
 # ── 5. tunnel as a scheduled task ───────────────────────────────────────────
 Say '5/6  registering the tunnel to start at logon'

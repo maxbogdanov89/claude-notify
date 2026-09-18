@@ -3,8 +3,9 @@
 #
 # Claude Code's built-in notification channels all speak to the terminal (OSC 9, OSC 777,
 # BEL). When Claude runs on a remote host inside an IDE terminal that swallows those
-# sequences, every channel resolves to "no_method_available" and nothing ever reaches the
-# desktop. This goes around the terminal instead.
+# sequences, every channel resolves to "no_method_available" and nothing ever reaches your
+# desktop. This goes around the terminal: the notification is handed to a local server, and
+# a browser extension on your laptop turns it into a desktop notification.
 #
 #   notify.sh start   <- UserPromptSubmit hook: records when the turn began
 #   notify.sh done    <- Stop hook:             "task finished"
@@ -22,7 +23,7 @@ STATE_DIR="${TMPDIR:-/tmp}/claude-notify-$(id -u)"
 # shellcheck disable=SC1090
 . "$CONFIG"
 
-: "${TRANSPORT:=ssh}"
+: "${WS_PORT:=22323}"
 : "${MIN_SECONDS:=60}"
 : "${TITLE:=Claude Code}"
 : "${TEXT_DONE:=Task finished}"
@@ -43,7 +44,6 @@ except Exception:
 
 SESSION="$(json_field session_id)"; [ -n "$SESSION" ] || SESSION="default"
 CWD="$(json_field cwd)";           [ -n "$CWD" ]     || CWD="$PWD"
-PROJECT="$(basename "$CWD")"
 STAMP="$STATE_DIR/$SESSION.start"
 
 mkdir -p "$STATE_DIR" 2>/dev/null
@@ -66,19 +66,22 @@ case "$EVENT" in
     *)     BODY="$TEXT_DONE"  ;;
 esac
 
-export NOTIFY_TITLE="$TITLE" NOTIFY_BODY="$BODY" NOTIFY_SUBTITLE="$PROJECT" NOTIFY_EVENT="$EVENT"
+# Fire and forget: a stopped server or a closed laptop must never delay the turn.
+(
+    python3 - "$WS_PORT" "$TITLE" "$BODY" "$(basename "$CWD")" "$EVENT" <<'PY'
+import json, sys, urllib.request
 
-run_transport() {
-    local t="$ROOT/transports/$1.sh"
-    [ -x "$t" ] || return 0
-    # Fire and forget: a sleeping Mac or a stopped server must never delay the turn.
-    ( "$t" >/dev/null 2>&1 ) &
-}
-
-case "$TRANSPORT" in
-    ssh)  run_transport ssh-osascript ;;
-    ws)   run_transport ws-push ;;
-    both) run_transport ssh-osascript; run_transport ws-push ;;
-esac
+port, title, body, subtitle, event = sys.argv[1:6]
+payload = json.dumps({"title": title, "body": body,
+                      "subtitle": subtitle, "event": event}).encode()
+req = urllib.request.Request("http://127.0.0.1:%s/notify" % port,
+                             data=payload,
+                             headers={"Content-Type": "application/json"})
+try:
+    urllib.request.urlopen(req, timeout=3).read()
+except Exception:
+    pass   # server down, or nobody listening — never a reason to fail the turn
+PY
+) >/dev/null 2>&1 &
 
 exit 0
