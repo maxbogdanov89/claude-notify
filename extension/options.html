@@ -5,25 +5,42 @@
   <title>claude-notify</title>
   <style>
     body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-           margin: 24px; max-width: 34rem; }
+           margin: 24px; max-width: 36rem; }
     h1 { font-size: 1.15rem; margin: 0 0 .25rem; }
-    p  { color: #555; margin: 0 0 1.25rem; }
+    p  { color: #555; margin: 0 0 1rem; }
     label { display: block; font-weight: 600; margin-bottom: .35rem; }
     input { font: inherit; padding: .4rem .5rem; width: 8rem; }
-    button { font: inherit; padding: .4rem 1rem; margin-left: .5rem; }
+    button { font: inherit; padding: .4rem 1rem; margin-right: .5rem; }
     code { background: #f2f2f2; padding: .1rem .3rem; border-radius: 3px; }
-    #status { margin-top: 1rem; color: #2a7; }
+    .row { margin-bottom: 1rem; }
+    #state { font-weight: 600; }
+    .connected { color: #1a7f45; }
+    .disconnected { color: #b3341f; }
+    #hint { color: #666; font-size: 13px; }
   </style>
 </head>
 <body>
   <h1>claude-notify</h1>
-  <p>Port on <code>127.0.0.1</code> where the dev host's notify server is forwarded.
-     It must match <code>WS_PORT</code> in <code>config.env</code> on the dev host and the
+  <p>Port on <code>127.0.0.1</code> where the dev host's notify server is forwarded. It must
+     match <code>WS_PORT</code> in <code>config.env</code> on the dev host and the
      <code>LocalForward</code> line in your SSH config.</p>
-  <label for="port">Port</label>
-  <input id="port" type="number" min="1" max="65535">
-  <button id="save">Save</button>
-  <div id="status"></div>
+
+  <div class="row">
+    <label for="port">Port</label>
+    <input id="port" type="number" min="1" max="65535">
+    <button id="save">Save</button>
+  </div>
+
+  <div class="row">
+    Connection: <span id="state">checking…</span>
+    <div id="hint"></div>
+  </div>
+
+  <div class="row">
+    <button id="reconnect">Reconnect now</button>
+    <button id="test">Send test notification</button>
+  </div>
+
   <script src="options.js"></script>
 </body>
 </html>
