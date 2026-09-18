@@ -5,6 +5,13 @@
 
 set -euo pipefail
 
+# --no-hooks: create the config and start the server, but do not register hooks in the user's
+# settings. Use it when the hooks already come from somewhere else — e.g. a copy vendored into
+# a project repo whose .claude/settings.json registers them for everyone. Registering them in
+# both places delivers every notification twice.
+WITH_HOOKS=1
+[ "${1:-}" = "--no-hooks" ] && WITH_HOOKS=0
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 
@@ -23,6 +30,10 @@ fi
 # shellcheck disable=SC1090
 . "$ROOT/config.env"
 : "${WS_PORT:=22323}"
+
+if [ "$WITH_HOOKS" -eq 0 ]; then
+    echo "* hooks NOT registered (--no-hooks) — they come from the project settings"
+else
 
 mkdir -p "$(dirname "$SETTINGS")"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
@@ -46,6 +57,8 @@ with open(settings, 'w') as fh:
     fh.write('\n')
 print("* hooks registered: UserPromptSubmit, Stop, Notification")
 PY
+
+fi
 
 "$ROOT/bin/serverctl.sh" start
 echo "  (the server must run on the machine where CLAUDE CODE runs — if you are on your"
