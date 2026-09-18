@@ -52,7 +52,9 @@ function probe(port) {
   };
   ws.onopen = () => done(`tunnel: reachable on port ${port} — the dev host answered`, 'connected');
   ws.onerror = () => done(
-    `tunnel: nothing listening on 127.0.0.1:${port}. Is "ssh -N -L ${port}:127.0.0.1:${port} <dev-host>" running?`,
+    `tunnel: nothing listening on 127.0.0.1:${port} — the forward is down. ` +
+    `Check the agent that holds it (launchd / systemd / scheduled task), or run ` +
+    `"ssh -N -L ${port}:127.0.0.1:${port} <dev-host>" to test it by hand.`,
     'disconnected');
   setTimeout(() => done(`tunnel: no answer on port ${port} within 4s`, 'disconnected'), 4000);
 }

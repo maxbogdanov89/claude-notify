@@ -21,9 +21,12 @@
 </head>
 <body>
   <h1>claude-notify</h1>
-  <p>Port on <code>127.0.0.1</code> where the dev host's notify server is forwarded. It must
-     match <code>WS_PORT</code> in <code>config.env</code> on the dev host and the
-     <code>LocalForward</code> line in your SSH config.</p>
+  <p>Port on <code>127.0.0.1</code> where the dev host's notify server is forwarded. Three
+     things have to agree: this field, <code>WS_PORT</code> in <code>config.env</code> on the
+     dev host, and the <code>-L</code> port of whatever holds the forward — the launchd agent,
+     systemd unit or scheduled task that <code>setup.sh</code> / <code>setup.ps1</code>
+     installed, or a <code>LocalForward</code> line if you set it up by hand. The
+     <b>tunnel</b> line below says whether anything is actually answering.</p>
 
   <div class="row">
     <label for="port">Port</label>
