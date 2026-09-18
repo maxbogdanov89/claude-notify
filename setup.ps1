@@ -58,7 +58,16 @@ Say "1/6  checking that '$DevHost' is reachable"
 if (-not $DryRun) {
     & ssh -o BatchMode=yes -o ConnectTimeout=10 $DevHost 'true' 2>$null
     if ($LASTEXITCODE -ne 0) {
-        Fail "'ssh $DevHost true' failed. Make it work without a prompt first (key, config, VPN)."
+        Write-Host ''
+        Write-Host "'ssh $DevHost true' did not succeed." -ForegroundColor Red
+        Write-Host ''
+        Write-Host '<DevHost> must be something ssh can already reach on its own:'
+        Write-Host '  a Host alias from your ssh config   e.g.  .\setup.ps1 my-dev-box'
+        Write-Host '  or user@host                        e.g.  .\setup.ps1 you@10.0.0.17'
+        Write-Host '  It is not the remote username on its own.'
+        Write-Host ''
+        Write-Host "Run 'ssh $DevHost true' by hand to see what ssh says."
+        exit 1
     }
 }
 Note 'ok'

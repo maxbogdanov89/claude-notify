@@ -50,9 +50,33 @@ echo "  port:       $PORT"
 [ "$DRY" -eq 1 ] && echo "  DRY RUN — nothing will be changed"
 
 say "1/4  checking that '$HOST' is reachable"
+# A bare word that is neither a Host alias nor user@host is the usual mistake — people pass
+# the remote username. Say so before burning a 10s connect timeout on it.
+if [ "$DRY" -eq 0 ] && [ "${HOST#*@}" = "$HOST" ] && [ "${HOST%%.*}" = "$HOST" ]; then
+    if ! ssh -G "$HOST" 2>/dev/null | grep -qi "^hostname $HOST$"; then
+        : # a matching Host block exists; ssh -G resolved it to something else
+    else
+        echo "  '$HOST' is not a Host alias in your ssh config and has no user@ or domain part."
+        if [ -r "$HOME/.ssh/config" ]; then
+            echo "  Aliases you do have:"
+            grep -iE '^[[:space:]]*Host[[:space:]]+' "$HOME/.ssh/config" \
+                | sed -E 's/^[[:space:]]*[Hh]ost[[:space:]]+//' | tr ' ' '\n' \
+                | grep -v '[*?]' | sed 's/^/    /' | head -20
+        fi
+        echo
+    fi
+fi
 if [ "$DRY" -eq 0 ]; then
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true 2>/dev/null \
-        || die "'ssh $HOST true' failed. Make it work without a prompt first (key, config, VPN)."
+        || die "$(printf '%s\n' \
+             "'ssh $HOST true' did not succeed." \
+             "" \
+             "<ssh-host> must be something ssh can already reach on its own:" \
+             "  a Host alias from ~/.ssh/config   e.g.  ./setup.sh my-dev-box" \
+             "  or user@host                      e.g.  ./setup.sh you@10.0.0.17" \
+             "It is not the remote username on its own." \
+             "" \
+             "Run 'ssh $HOST true' by hand to see what ssh says.")"
     # A tilde in a remote path is expanded by whichever shell sees it first. Resolve it now so
     # every command we print later is safe to paste.
     REMOTE_ABS="$(ssh "$HOST" "cd $REMOTE_DIR 2>/dev/null && pwd || echo $REMOTE_DIR" 2>/dev/null)"
