@@ -104,13 +104,8 @@ not clobber hooks you already have), starts the server and prints the laptop-sid
 
 ## The port forward
 
-The browser reaches the server through SSH. The quick check, in a terminal on the laptop:
-
-```bash
-ssh -N -L 22323:127.0.0.1:22323 <dev-host>
-```
-
-To set it up once and forget it:
+The browser reaches the server through SSH. Set it up once, so it survives reboots and you
+never think about it again:
 
 - **macOS** — `tunnel/install-macos.sh <dev-host> [--port N]` installs a launchd agent that
   keeps the forward up across reboots, sleep and network changes. Your `~/.ssh/config` is not
@@ -119,11 +114,17 @@ To set it up once and forget it:
 - **Windows** — `setup.ps1` registers a scheduled task that runs at logon and restarts the
   forward if it drops.
 - **Linux** — add `LocalForward 22323 127.0.0.1:22323` to the `Host` block you already use,
-  or run the command above under systemd.
+  or run the forward under a systemd user unit.
 
 If your IDE connects to the dev host over SSH (JetBrains Remote Development, VS Code Remote),
-check whether it can forward the port for you — both have port-forwarding UIs, and a port
-forwarded by the IDE needs no separate process at all.
+its port-forwarding UI can hold the port instead — then there is no separate process at all,
+and the forward lives exactly as long as the remote project is open.
+
+For a one-off check, without installing anything:
+
+```bash
+ssh -N -L 22323:127.0.0.1:22323 <dev-host>
+```
 
 Confirm from the **laptop**: `curl http://127.0.0.1:22323/health` should answer
 `{"clients": 0}`. If it answers from a terminal on the dev host instead, that proves nothing —

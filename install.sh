@@ -55,13 +55,21 @@ cat <<TXT
 
 Next, on the machine where your browser runs:
 
-  1. Forward the port — this is what lets the browser reach the server:
+  1. Forward the port — this is what lets the browser reach the server. Set it up once, so
+     it comes back after a reboot and you never think about it again:
 
-       ssh -N -L ${WS_PORT}:127.0.0.1:${WS_PORT} <this-host>
+       macOS     tunnel/install-macos.sh $HOSTREF --port ${WS_PORT}
+       Windows   .\\setup.ps1 $HOSTREF          (registers a scheduled task at logon)
+       Linux     add to the Host block you already use in ~/.ssh/config:
+                   LocalForward ${WS_PORT} 127.0.0.1:${WS_PORT}
 
-     To make it permanent: tunnel/install-macos.sh on a Mac, setup.ps1 on Windows, or a
-     LocalForward line in your ssh config on Linux. If your IDE connects over SSH it may be
-     able to forward the port for you.
+     If your IDE connects to this host over SSH (JetBrains Remote Development, VS Code
+     Remote), its port-forwarding UI can hold the port instead — then there is no separate
+     process at all, and it lives exactly as long as the remote project is open.
+
+     For a one-off check, without installing anything:
+
+       ssh -N -L ${WS_PORT}:127.0.0.1:${WS_PORT} $HOSTREF
 
   2. Load the browser extension.
 
