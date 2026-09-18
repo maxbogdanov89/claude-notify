@@ -4,7 +4,8 @@
 # It does everything across both machines:
 #   1. copies this project to the dev host
 #   2. registers the Claude Code hooks there and starts the notify server
-#   3. installs an agent that keeps the SSH port forward up (macOS)
+#   3. installs an agent that keeps the SSH port forward up (launchd on macOS,
+#      a systemd user unit on Linux) and verifies it is actually answering
 #   4. tells you where to load the browser extension from — this very folder, no copying
 #
 # Usage:
@@ -66,12 +67,21 @@ run "ssh '$HOST' '$REMOTE_DIR/bin/serverctl.sh restart' >/dev/null"
 echo "  hooks registered, server listening on the dev host's 127.0.0.1:$PORT"
 
 say "3/4  port forward"
-if [ "$IS_MAC" -eq 1 ]; then
-    run "'$ROOT/tunnel/install-macos.sh' '$HOST' --port $PORT"
-else
-    echo "  not macOS — keep this running, or add it to your ssh config:"
-    echo "     ssh -N -L $PORT:127.0.0.1:$PORT $HOST"
-fi
+case "$(uname -s)" in
+    Darwin) run "'$ROOT/tunnel/install-macos.sh' '$HOST' --port $PORT" ;;
+    Linux)
+        if command -v systemctl >/dev/null 2>&1; then
+            run "'$ROOT/tunnel/install-linux.sh' '$HOST' --port $PORT"
+        else
+            echo "  no systemd here — keep this running, or put it in your ssh config:"
+            echo "     ssh -N -L $PORT:127.0.0.1:$PORT $HOST"
+        fi
+        ;;
+    *)
+        echo "  unrecognised OS — keep this running, or put it in your ssh config:"
+        echo "     ssh -N -L $PORT:127.0.0.1:$PORT $HOST"
+        ;;
+esac
 
 say "4/4  browser extension"
 # No copying: this folder is already on the machine you are sitting at, which is the machine
@@ -80,11 +90,22 @@ echo "  load it from $ROOT/extension"
 
 if [ "$DRY" -eq 0 ]; then
     say "checking the forward"
-    if curl -s --max-time 5 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-        echo "  the dev host answered on 127.0.0.1:$PORT"
+    ok=0
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        if curl -s --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then ok=1; break; fi
+        sleep 1
+    done
+    if [ "$ok" -eq 1 ]; then
+        echo "  the dev host answered on 127.0.0.1:$PORT — the forward is live"
     else
-        echo "  no answer yet on 127.0.0.1:$PORT — give the agent a few seconds, then:"
-        echo "     curl http://127.0.0.1:$PORT/health"
+        echo "  NO answer on 127.0.0.1:$PORT after 10s."
+        echo "  The rest is installed; only the forward is missing. Check it with:"
+        case "$(uname -s)" in
+            Darwin) echo "     tail /tmp/com.claude-notify.tunnel.err" ;;
+            Linux)  echo "     systemctl --user status claude-notify-tunnel.service" ;;
+        esac
+        echo "  or run it in the foreground to see the error:"
+        echo "     ssh -N -L $PORT:127.0.0.1:$PORT $HOST"
     fi
 fi
 

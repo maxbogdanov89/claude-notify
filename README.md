@@ -104,8 +104,10 @@ not clobber hooks you already have), starts the server and prints the laptop-sid
 
 ## The port forward
 
-The browser reaches the server through SSH. Set it up once, so it survives reboots and you
-never think about it again:
+The browser reaches the server through SSH. **`setup.sh` and `setup.ps1` do this for you** —
+they install the forward for your OS and then verify it actually answers before reporting
+success. The rest of this section is for setting it up by hand, or for understanding what
+they installed.
 
 - **macOS** — `tunnel/install-macos.sh <dev-host> [--port N]` installs a launchd agent that
   keeps the forward up across reboots, sleep and network changes. Your `~/.ssh/config` is not
@@ -113,8 +115,10 @@ never think about it again:
   removes every trace.
 - **Windows** — `setup.ps1` registers a scheduled task that runs at logon and restarts the
   forward if it drops.
-- **Linux** — add `LocalForward 22323 127.0.0.1:22323` to the `Host` block you already use,
-  or run the forward under a systemd user unit.
+- **Linux** — `tunnel/install-linux.sh <dev-host> [--port N]` installs a systemd user unit
+  with `Restart=always`, enables it and starts it. `--dry-run` prints the unit without
+  writing anything; `tunnel/uninstall-linux.sh` removes it. Add
+  `loginctl enable-linger $USER` if you want the forward up while you are not logged in.
 
 If your IDE connects to the dev host over SSH (JetBrains Remote Development, VS Code Remote),
 its port-forwarding UI can hold the port instead — then there is no separate process at all,
@@ -213,6 +217,7 @@ bin/serverctl.sh              start/stop the notify server
 server/notify-server.py       loopback WebSocket + HTTP server, standard library only
 extension/                    the browser extension
 tunnel/install-macos.sh       launchd agent that keeps the forward up (run on a Mac)
+tunnel/install-linux.sh       systemd user unit, same job (run on a Linux laptop)
 config.env.example            copy to config.env (git-ignored)
 ```
 
@@ -221,7 +226,9 @@ config.env.example            copy to config.env (git-ignored)
 ```bash
 ~/claude-notify/uninstall.sh          # dev host: removes the hooks
 ~/claude-notify/bin/serverctl.sh stop # dev host: stops the server
-tunnel/uninstall-macos.sh             # Mac: removes the tunnel agent
+tunnel/uninstall-macos.sh             # Mac:     removes the launchd agent
+tunnel/uninstall-linux.sh             # Linux:   removes the systemd unit
+# Windows: Unregister-ScheduledTask -TaskName claude-notify-tunnel -Confirm:$false
 ```
 
 Plus: remove the extension in `chrome://extensions`.
