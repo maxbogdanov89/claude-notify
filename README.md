@@ -176,18 +176,52 @@ WantedBy=default.target
 
 **2. Forward the port from your laptop**
 
-Add to the `Host` entry you already use for the dev box:
+The browser has to reach the notify server, and the server deliberately binds to loopback
+only — an unauthenticated "show this text" endpoint has no business listening on a network
+interface. So the browser gets there through a forward over SSH you already have.
+
+The quick check, in a terminal on the laptop:
 
 ```
-LocalForward 22323 127.0.0.1:22323
+ssh -N -L 22323:127.0.0.1:22323 <dev-host>
 ```
 
-Re-open the connection, then confirm from the laptop: `curl http://127.0.0.1:22323/health`
-should answer `{"clients": 0}`.
+To set it up once and forget it, copy `mac/` to the laptop and run:
+
+```
+./install-tunnel.sh <dev-host> [--local-port 22323] [--remote-port 22322] [--no-remote]
+```
+
+It installs a launchd agent that keeps the tunnel up across reboots, sleep and network
+changes, starts it, and verifies the port answers. `<dev-host>` is any target `ssh` already
+reaches — a `Host` block or `user@host`. Your `~/.ssh/config` is not modified: the forwards
+live in the agent's command line, so `./uninstall-tunnel.sh` removes every trace. Pass
+`--no-remote` to skip the reverse tunnel if you only want the browser transport.
+
+Either way, confirm from the laptop: `curl http://127.0.0.1:22323/health` should answer
+`{"clients": 0}`. **If it answers from a terminal on the dev host instead, that proves
+nothing** — that is the server replying to itself.
+
+If your IDE connects to the dev host over SSH (JetBrains Remote Development, VS Code Remote),
+check whether it can forward the port for you — both have port-forwarding UIs, and a port
+forwarded by the IDE needs no separate process at all. Note that only the *local* forward can
+be done that way; the reverse tunnel used by the `ssh` transport cannot.
 
 **3. Load the extension**
 
-`chrome://extensions` → Developer mode on → **Load unpacked** → pick `extension/`.
+Copy `extension/` to the laptop first — the browser's file picker cannot see the dev host:
+
+```
+rm -rf ~/claude-notify-extension                       # see the note below
+scp -r you@dev-host:~/claude-notify/extension ~/claude-notify-extension
+```
+
+`scp -r` into a directory that already exists puts the copy *inside* it
+(`~/claude-notify-extension/extension`), and the browser quietly keeps running the old files
+— which looks exactly like "my fix did not work". Delete the destination first, or copy to a
+fresh path.
+
+`chrome://extensions` → Developer mode on → **Load unpacked** → pick the copied folder.
 Chrome will ask once for permission to show notifications. The port is configurable on the
 extension's options page if 22323 is taken.
 
@@ -241,6 +275,7 @@ server/notify-server.py       loopback server the browser extension reads
 extension/                    browser extension
 config.env.example            copy to config.env (git-ignored)
 install.sh / uninstall.sh     register / remove the hooks
+mac/install-tunnel.sh         launchd agent that keeps the tunnels up (run on the Mac)
 selftest.sh                   end-to-end check
 ```
 
