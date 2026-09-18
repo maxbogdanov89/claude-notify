@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "claude-notify",
+  "version": "1.0.0",
+  "description": "Desktop notifications when Claude Code finishes a turn on a remote host.",
+  "permissions": ["notifications", "alarms", "storage"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "options_page": "options.html",
+  "icons": {
+    "128": "icon128.png"
+  }
+}
