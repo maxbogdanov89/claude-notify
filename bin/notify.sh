@@ -62,9 +62,20 @@ if [ "$EVENT" = "done" ] && [ "${MIN_SECONDS:-0}" -gt 0 ] && [ -r "$STAMP" ]; th
 fi
 
 case "$EVENT" in
-    input) BODY="$TEXT_INPUT" ;;
-    *)     BODY="$TEXT_DONE"  ;;
+    input)
+        # Claude Code puts the real reason in the payload's `message` — "Claude needs your
+        # permission to use Bash", "Claude needs your input", and so on. Showing it beats a
+        # fixed string: you can tell a permission prompt from a question without switching
+        # windows. TEXT_INPUT stays as the fallback.
+        BODY="$(json_field message)"
+        [ -n "$BODY" ] || BODY="$TEXT_INPUT"
+        ;;
+    *)  BODY="$TEXT_DONE" ;;
 esac
+
+# One-shot capture for debugging what a hook actually sends; create the file to arm it.
+[ -w "$STATE_DIR/payload.log" ] && printf '%s %s %s\n' "$(date +%H:%M:%S)" "$EVENT" "$PAYLOAD" \
+    >> "$STATE_DIR/payload.log" 2>/dev/null
 
 # Fire and forget: a stopped server or a closed laptop must never delay the turn.
 (

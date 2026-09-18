@@ -52,7 +52,7 @@ Claude Code hooks fire on three events:
 |---|---|
 | `UserPromptSubmit` | records when the turn started |
 | `Stop` | the turn finished — "Task finished" |
-| `Notification` | Claude is waiting for you — "Needs your input", and the notification sticks until dismissed |
+| `Notification` | Claude is waiting for you — a permission prompt, or a question it asked. The notification carries Claude's own reason ("Claude needs your permission to use Bash", "Claude needs your input") and sticks until you dismiss it |
 
 A finished turn is announced only if it ran at least `MIN_SECONDS` (60 by default), so short
 exchanges stay quiet. The subtitle is the project folder name, so parallel sessions are
