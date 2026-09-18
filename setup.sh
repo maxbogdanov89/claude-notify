@@ -41,6 +41,7 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IS_MAC=0; [ "$(uname -s)" = "Darwin" ] && IS_MAC=1
+REMOTE_ABS="$REMOTE_DIR"   # replaced with the real absolute path once we can ask the host
 
 say "claude-notify setup"
 echo "  dev host:   $HOST"
@@ -52,6 +53,10 @@ say "1/4  checking that '$HOST' is reachable"
 if [ "$DRY" -eq 0 ]; then
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true 2>/dev/null \
         || die "'ssh $HOST true' failed. Make it work without a prompt first (key, config, VPN)."
+    # A tilde in a remote path is expanded by whichever shell sees it first. Resolve it now so
+    # every command we print later is safe to paste.
+    REMOTE_ABS="$(ssh "$HOST" "cd $REMOTE_DIR 2>/dev/null && pwd || echo $REMOTE_DIR" 2>/dev/null)"
+    [ -n "$REMOTE_ABS" ] || REMOTE_ABS="$REMOTE_DIR"
 fi
 echo "  ok"
 
@@ -64,6 +69,9 @@ run "ssh '$HOST' \"sed -i.bak 's|^WS_PORT=.*|WS_PORT=\\\"$PORT\\\"|' $REMOTE_DIR
 run "ssh '$HOST' '$REMOTE_DIR/install.sh' >/dev/null"
 run "ssh '$HOST' \"sed -i 's|^WS_PORT=.*|WS_PORT=\\\"$PORT\\\"|' $REMOTE_DIR/config.env\""
 run "ssh '$HOST' '$REMOTE_DIR/bin/serverctl.sh restart' >/dev/null"
+if [ "$DRY" -eq 0 ]; then
+    REMOTE_ABS="$(ssh "$HOST" "cd $REMOTE_DIR && pwd" 2>/dev/null || echo "$REMOTE_DIR")"
+fi
 echo "  hooks registered, server listening on the dev host's 127.0.0.1:$PORT"
 
 say "3/4  port forward"
@@ -119,5 +127,5 @@ Load the extension:
   changes to the project, press Reload on the extension's card and you are up to date.
 
 Check everything from the dev host:
-  ssh $HOST $REMOTE_DIR/selftest.sh
+  ssh $HOST $REMOTE_ABS/selftest.sh
 TXT

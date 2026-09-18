@@ -48,6 +48,21 @@ if [ "$DRY" -eq 0 ]; then
     echo "  ok"
 fi
 
+
+if (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; then
+    cat <<TXT
+
+Note: something is already listening on 127.0.0.1:$PORT.
+
+  Usually that is a LocalForward line for this host in ~/.ssh/config. Two forwards cannot
+  bind the same port: whichever starts second prints "bind: Address already in use" and,
+  with ExitOnForwardFailure, dies. Pick one owner of the port — either remove the
+  LocalForward line from ~/.ssh/config and let this unit hold it, or skip this unit and keep
+  the config line.
+
+TXT
+fi
+
 read -r -d '' UNIT_BODY <<TXT || true
 [Unit]
 Description=claude-notify SSH port forward to $HOST

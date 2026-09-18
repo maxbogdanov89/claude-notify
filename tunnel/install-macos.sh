@@ -30,6 +30,21 @@ ssh -o BatchMode=yes -o ConnectTimeout=8 "$HOST" true 2>/dev/null \
     || { echo "  cannot reach '$HOST' without a prompt — fix 'ssh $HOST true' first" >&2; exit 1; }
 echo "  ok"
 
+
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 || nc -z 127.0.0.1 "$PORT" 2>/dev/null; then
+    cat <<TXT
+
+Note: something is already listening on 127.0.0.1:$PORT.
+
+  Usually that is a LocalForward line for this host in ~/.ssh/config. Two forwards cannot
+  bind the same port: whichever starts second prints "bind: Address already in use" and,
+  with ExitOnForwardFailure, dies. Pick one owner of the port — either remove the
+  LocalForward line from ~/.ssh/config and let this agent hold it, or skip this agent and
+  keep the config line.
+
+TXT
+fi
+
 args=("$SSH_BIN" -N
       -o ExitOnForwardFailure=yes
       -o ServerAliveInterval=30

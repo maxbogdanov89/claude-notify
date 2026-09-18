@@ -142,5 +142,5 @@ Manage the tunnel:
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:`$false
 
 Check everything on the dev host:
-  ssh $DevHost $RemoteDir/selftest.sh
+  ssh $DevHost "$RemoteDir/selftest.sh"
 "@ | Write-Host
