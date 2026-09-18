@@ -8,7 +8,7 @@ One port speaks two protocols:
 
   POST /notify   {"title":..., "body":..., "subtitle":..., "event":...}  -> 204
                  broadcast to every connected browser
-  GET  /health                                                          -> 200 {"clients":N}
+  GET  /health                          -> 200 {"clients":N,"host":...,"pid":...}
   GET  /  with Upgrade: websocket                                       -> WebSocket stream
 
 The server pings each WebSocket every PING_SECONDS. That is not just a liveness check: an
@@ -231,7 +231,14 @@ def handle(sock, addr):
         if method == "GET" and path.startswith("/health"):
             with clients_lock:
                 n = len(clients)
-            http_reply(sock, "200 OK", json.dumps({"clients": n}).encode())
+            # The hostname is here so a /health check from a laptop can tell whether it is
+            # talking to the dev host through the forward, or to a stray local server that
+            # grabbed the same port. That distinction is invisible otherwise.
+            http_reply(sock, "200 OK", json.dumps({
+                "clients": n,
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+            }).encode())
             sock.close()
             return
 

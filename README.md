@@ -130,9 +130,18 @@ For a one-off check, without installing anything:
 ssh -N -L 22323:127.0.0.1:22323 <dev-host>
 ```
 
-Confirm from the **laptop**: `curl http://127.0.0.1:22323/health` should answer
-`{"clients": 0}`. If it answers from a terminal on the dev host instead, that proves nothing —
-that is the server replying to itself.
+Confirm from the **laptop**: `curl http://127.0.0.1:22323/health` answers with the machine
+that replied:
+
+```json
+{"clients": 0, "host": "dev-host-name", "pid": 12345}
+```
+
+Check the `host` field. If it is your laptop's own name, a stray notify server is running
+locally and has taken the port — the forward cannot bind, and the extension talks to that
+local server, which nobody ever pushes to. Stop it with `bin/serverctl.sh stop` on the laptop.
+Running the same check from a terminal on the dev host proves nothing: that is the server
+replying to itself.
 
 ## The extension
 

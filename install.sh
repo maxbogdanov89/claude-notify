@@ -48,6 +48,10 @@ print("* hooks registered: UserPromptSubmit, Stop, Notification")
 PY
 
 "$ROOT/bin/serverctl.sh" start
+echo "  (the server must run on the machine where CLAUDE CODE runs — if you are on your"
+echo "   laptop, stop it with bin/serverctl.sh stop and use setup.sh <dev-host> instead:"
+echo "   a stray local server takes the port the forward needs, and the extension then"
+echo "   talks to it instead of the dev host.)"
 
 HOSTREF="$(whoami)@$(hostname -f 2>/dev/null || hostname)"
 
