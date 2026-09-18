@@ -16,6 +16,9 @@ const BACKOFF_MAX_MS = 30000;
 
 let socket = null;
 let backoff = BACKOFF_MIN_MS;
+// Set while we close a socket on purpose, so onclose does not also queue a reconnect and
+// leave us with two live sockets (which would deliver every notification twice).
+let closingOnPurpose = false;
 let lastError = '';
 let lastConnected = 0;
 
@@ -91,6 +94,7 @@ async function connect() {
     log('closed', event.code, event.reason || '');
     lastError = `closed (code ${event.code})`;
     socket = null;
+    if (closingOnPurpose) { closingOnPurpose = false; return; }
     scheduleReconnect();
   };
 
@@ -120,6 +124,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     return true;
   }
   if (msg?.type === 'reconnect') {
+    closingOnPurpose = true;
     try { socket?.close(); } catch (err) {}
     socket = null; backoff = BACKOFF_MIN_MS;
     connect().then(() => respond({ ok: true }));
@@ -136,7 +141,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'keepalive') connect();
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.port) { try { socket?.close(); } catch (err) {} socket = null; connect(); }
+  if (changes.port) {
+    closingOnPurpose = true;
+    try { socket?.close(); } catch (err) {}
+    socket = null;
+    connect();
+  }
 });
 
 connect();

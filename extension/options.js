@@ -46,7 +46,9 @@ function probe(port) {
     settled = true;
     probeEl.textContent = text;
     probeEl.className = cls;
-    try { ws.close(); } catch (err) {}
+    // Always drop the probe socket: leaving it open would show up as a second client on the
+    // server and every notification would arrive twice.
+    try { ws.onopen = ws.onerror = null; ws.close(); } catch (err) {}
   };
   ws.onopen = () => done(`tunnel: reachable on port ${port} — the dev host answered`, 'connected');
   ws.onerror = () => done(
