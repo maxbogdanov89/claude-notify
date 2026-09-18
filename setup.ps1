@@ -9,7 +9,7 @@
     3. writes the remote config
     4. starts the notify server there
     5. registers a scheduled task that keeps the SSH tunnel up at logon
-    6. copies the browser extension here and tells you where to load it from
+    6. tells you where to load the browser extension from — this very folder, no copying
 
   Requires the built-in OpenSSH client (Windows 10 1809+): `ssh` and `scp` on PATH.
 
@@ -27,7 +27,6 @@ param(
     [Parameter(Mandatory = $true, Position = 0)] [string] $DevHost,
     [string] $RemoteDir    = '~/claude-notify',
     [int]    $LocalPort    = 22323,
-    [string] $ExtensionDir = "$env:USERPROFILE\claude-notify-extension",
     [switch] $DryRun
 )
 
@@ -113,14 +112,9 @@ Note "task '$TaskName' registered"
 # ── 6. server + extension ───────────────────────────────────────────────────
 Say '6/6  notify server and browser extension'
 Run { & ssh $DevHost "$RemoteDir/bin/serverctl.sh start" | Out-Null } 'would start the notify server'
-Run {
-    # Copying into an existing folder would nest the copy inside it and the browser would
-    # quietly keep running the old files. Always start from a clean path.
-    if (Test-Path $ExtensionDir) { Remove-Item -Recurse -Force $ExtensionDir }
-    & scp -qr "${DevHost}:$RemoteDir/extension" $ExtensionDir
-    if ($LASTEXITCODE -ne 0) { Fail 'could not copy the extension' }
-} "would copy the extension to $ExtensionDir"
-Note "extension at $ExtensionDir"
+# No copying: this folder is already on the machine with the browser.
+$ExtensionDir = Join-Path $Root 'extension'
+Note "load it from $ExtensionDir"
 
 if (-not $DryRun) {
     Say 'checking the tunnel'
@@ -138,6 +132,9 @@ Say 'Done.'
 Load the extension:
   chrome://extensions  ->  Developer mode  ->  Load unpacked  ->  $ExtensionDir
   (works in Chrome, Edge, Brave, Vivaldi)
+
+  Point the browser at this folder directly — it is already on this machine. After you pull
+  changes to the project, press Reload on the extension's card and you are up to date.
 
 Manage the tunnel:
   Start-ScheduledTask  -TaskName $TaskName

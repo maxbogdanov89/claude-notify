@@ -5,7 +5,7 @@
 #   1. copies this project to the dev host
 #   2. registers the Claude Code hooks there and starts the notify server
 #   3. installs an agent that keeps the SSH port forward up (macOS)
-#   4. copies the browser extension here and tells you where to load it from
+#   4. tells you where to load the browser extension from — this very folder, no copying
 #
 # Usage:
 #   ./setup.sh <ssh-host> [options]
@@ -13,7 +13,6 @@
 #   <ssh-host>            anything ssh already reaches: a Host alias or user@host
 #   --remote-dir PATH     where to install on the dev host (default ~/claude-notify)
 #   --port N              loopback port used on both ends (default 22323)
-#   --extension-dir PATH  where to put the extension locally (default ~/claude-notify-extension)
 #   --dry-run             print what would happen, change nothing
 
 set -uo pipefail
@@ -21,7 +20,6 @@ set -uo pipefail
 HOST=""
 REMOTE_DIR="~/claude-notify"
 PORT=22323
-EXT_DIR="$HOME/claude-notify-extension"
 DRY=0
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -32,7 +30,6 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --remote-dir)    REMOTE_DIR="$2"; shift 2 ;;
         --port)          PORT="$2"; shift 2 ;;
-        --extension-dir) EXT_DIR="$2"; shift 2 ;;
         --dry-run)       DRY=1; shift ;;
         -h|--help)       sed -n '2,20p' "$0"; exit 0 ;;
         -*)              die "unknown option: $1" ;;
@@ -77,15 +74,9 @@ else
 fi
 
 say "4/4  browser extension"
-if [ "$DRY" -eq 0 ]; then
-    # Copying into an existing directory nests the copy inside it, and the browser quietly
-    # keeps running the old files. Always start from a clean path.
-    rm -rf "$EXT_DIR"
-    scp -qr "$HOST:$REMOTE_DIR/extension" "$EXT_DIR" || die "could not copy the extension"
-    echo "  copied to $EXT_DIR"
-else
-    echo "  [dry-run] would copy the extension to $EXT_DIR"
-fi
+# No copying: this folder is already on the machine you are sitting at, which is the machine
+# with the browser. The extension loads straight from here.
+echo "  load it from $ROOT/extension"
 
 if [ "$DRY" -eq 0 ]; then
     say "checking the forward"
@@ -100,8 +91,11 @@ fi
 say "Done."
 cat <<TXT
 Load the extension:
-  chrome://extensions  ->  Developer mode  ->  Load unpacked  ->  $EXT_DIR
+  chrome://extensions  ->  Developer mode  ->  Load unpacked  ->  $ROOT/extension
   (works in Chrome, Edge, Brave, Arc, Vivaldi)
+
+  Point the browser at this folder directly — it is already on this machine. After you pull
+  changes to the project, press Reload on the extension's card and you are up to date.
 
 Check everything from the dev host:
   ssh $HOST $REMOTE_DIR/selftest.sh

@@ -49,23 +49,35 @@ PY
 
 "$ROOT/bin/serverctl.sh" start
 
+HOSTREF="$(whoami)@$(hostname -f 2>/dev/null || hostname)"
+
 cat <<TXT
 
-Next, on your laptop:
+Next, on the machine where your browser runs:
 
-  1. Forward the port (this is what lets the browser reach the server):
+  1. Forward the port — this is what lets the browser reach the server:
 
        ssh -N -L ${WS_PORT}:127.0.0.1:${WS_PORT} <this-host>
 
-     To make it permanent, run tunnel/install-macos.sh on a Mac, or use setup.ps1 on
-     Windows. If your IDE connects over SSH it may be able to forward the port for you.
+     To make it permanent: tunnel/install-macos.sh on a Mac, setup.ps1 on Windows, or a
+     LocalForward line in your ssh config on Linux. If your IDE connects over SSH it may be
+     able to forward the port for you.
 
-  2. Copy the extension folder to the laptop and load it:
+  2. Load the browser extension.
+
+     If this project folder is already on the machine with the browser — which it is when
+     you ran setup.sh from your laptop — load it straight from here, no copying:
+
+       chrome://extensions -> Developer mode -> Load unpacked -> $ROOT/extension
+
+     Only when the browser is on a different machine than this one, copy it first:
 
        rm -rf ~/claude-notify-extension
-       scp -r <this-host>:$ROOT/extension ~/claude-notify-extension
+       scp -r $HOSTREF:$ROOT/extension ~/claude-notify-extension
 
-     chrome://extensions -> Developer mode -> Load unpacked -> ~/claude-notify-extension
+     and load ~/claude-notify-extension instead. Copy into a path that does not exist yet:
+     scp -r into an existing directory nests the copy inside it, and the browser quietly
+     keeps running the old files.
 
 Then check it end to end:  $ROOT/selftest.sh
 TXT

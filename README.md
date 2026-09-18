@@ -89,8 +89,8 @@ git clone <this> $env:USERPROFILE\claude-notify; cd $env:USERPROFILE\claude-noti
 `user@host`. If `ssh <dev-host> true` does not work without a prompt, fix that first;
 everything else builds on it.
 
-Options: `--remote-dir`, `--port`, `--extension-dir`, `--dry-run`
-(PowerShell: `-RemoteDir`, `-LocalPort`, `-ExtensionDir`, `-DryRun`).
+Options: `--remote-dir`, `--port`, `--dry-run`
+(PowerShell: `-RemoteDir`, `-LocalPort`, `-DryRun`).
 
 ### Or by hand, on the dev host
 
@@ -131,19 +131,31 @@ that is the server replying to itself.
 
 ## The extension
 
-Copy `extension/` to the laptop first — the browser's file picker cannot see the dev host:
+**If the project folder is on the same machine as the browser** — which it is when you ran
+`setup.sh` / `setup.ps1` from your laptop — point the browser straight at it, no copying:
+
+```
+chrome://extensions  ->  Developer mode  ->  Load unpacked  ->  <project>/extension
+```
+
+After you pull changes to the project, press **Reload** on the extension's card and you are
+up to date.
+
+**If Claude Code and the browser are on different machines** — you installed by hand on the
+dev host — copy the folder over first, because the browser's file picker cannot see the dev
+host:
 
 ```bash
 rm -rf ~/claude-notify-extension
 scp -r <dev-host>:~/claude-notify/extension ~/claude-notify-extension
 ```
 
-`scp -r` into a directory that already exists puts the copy *inside* it
-(`~/claude-notify-extension/extension`), and the browser quietly keeps running the old files
-— which looks exactly like "my fix did not work". Delete the destination first, or copy to a
-fresh path. (`setup.sh` and `setup.ps1` do this for you.)
+Copy into a path that does not exist yet. `scp -r` into a directory that already exists puts
+the copy *inside* it (`~/claude-notify-extension/extension`), and the browser quietly keeps
+running the old files — which looks exactly like "my fix did not work". Then load
+`~/claude-notify-extension`, and re-run the copy plus **Reload** whenever the extension
+changes.
 
-`chrome://extensions` → Developer mode on → **Load unpacked** → pick the copied folder.
 Works in Chrome, Edge, Brave, Arc, Vivaldi. Firefox would need an MV2-style manifest, not
 done here.
 
