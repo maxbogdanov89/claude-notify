@@ -58,18 +58,48 @@ where nobody set it up.
 
 ## Install
 
-On the **remote host**, where Claude Code runs:
+### From your laptop, one command (recommended)
+
+Clone this repo **on your laptop** and point it at the dev host. It sets up both machines:
+copies itself over, registers the hooks, writes the config, starts the server, authorises the
+notification key, installs the tunnel so it comes back after a reboot, and drops the browser
+extension where you can load it.
+
+macOS / Linux laptop:
 
 ```bash
-git clone <this> ~/claude-notify     # or just copy the folder
+git clone <this> ~/claude-notify && cd ~/claude-notify
+./setup.sh <dev-host>            # --dry-run first if you want to see the plan
+```
+
+Windows laptop (needs the built-in OpenSSH client):
+
+```powershell
+git clone <this> $env:USERPROFILE\claude-notify; cd $env:USERPROFILE\claude-notify
+.\setup.ps1 <dev-host>          # -DryRun to see the plan
+```
+
+`<dev-host>` is anything `ssh` already reaches — a `Host` alias from your ssh config, or
+`user@host`. If `ssh <dev-host> true` does not work without a prompt, fix that first;
+everything else builds on it.
+
+Options: `--transport ws|ssh|both`, `--remote-dir`, `--local-port`, `--remote-port`,
+`--extension-dir`, `--dry-run` (PowerShell: `-LocalPort`, `-ExtensionDir`, `-DryRun`).
+
+Windows gets the browser transport only — the other one raises notifications with macOS's
+`osascript`, which has no Windows equivalent.
+
+### Or by hand, on the dev host
+
+```bash
+git clone <this> ~/claude-notify
 ~/claude-notify/install.sh
 ```
 
 The installer creates `config.env`, generates `~/.ssh/claude_notify`, registers the hooks in
 `~/.claude/settings.json` (merging — it will not clobber hooks you already have) and prints
-the Mac-side steps with your public key already filled in.
-
-Then fill `MAC_USER` in `config.env` and run:
+the laptop-side steps with your public key already filled in. Fill `MAC_USER` in `config.env`,
+then:
 
 ```bash
 ~/claude-notify/selftest.sh
@@ -274,7 +304,8 @@ transports/ws-push.sh         hand off to the local notify server
 server/notify-server.py       loopback server the browser extension reads
 extension/                    browser extension
 config.env.example            copy to config.env (git-ignored)
-install.sh / uninstall.sh     register / remove the hooks
+setup.sh / setup.ps1          run on your LAPTOP: sets up both machines end to end
+install.sh / uninstall.sh     run on the DEV HOST: register / remove the hooks
 mac/install-tunnel.sh         launchd agent that keeps the tunnels up (run on the Mac)
 selftest.sh                   end-to-end check
 ```
