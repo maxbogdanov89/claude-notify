@@ -10,5 +10,5 @@ ignore = [
 ]
 
 [lint.per-file-ignores]
-"tests/*" = ["S101", "S603", "S310", "S108"]
+"tests/*" = ["S101", "S603", "S310", "S108", "S105", "S106", "S107"]  # fixture tokens, subprocesses
 "server/notify-server.py" = ["S310"]
