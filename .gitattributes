@@ -1,0 +1,9 @@
+* text=auto
+
+# Shell scripts are copied to Linux hosts by setup.ps1 from a Windows checkout too;
+# a CRLF there turns every shebang into "/usr/bin/env: 'bash\r': No such file or directory".
+*.sh   text eol=lf
+*.py   text eol=lf
+*.ps1  text eol=crlf
+
+*.png  binary

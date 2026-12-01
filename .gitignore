@@ -1,3 +1,9 @@
+# Local configuration — holds the access token
 config.env
 config.env.bak
+extension/config.local.json
+
 *.log
+__pycache__/
+*.pyc
+/dist/
