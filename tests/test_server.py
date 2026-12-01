@@ -11,7 +11,6 @@ import tempfile
 import time
 import types
 import unittest
-import urllib.error
 from unittest import mock
 
 from helpers import SERVER, ServerProcess, WSClient, load_server_module
