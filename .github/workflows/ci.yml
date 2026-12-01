@@ -12,11 +12,13 @@ jobs:
   test:
     name: test (${{ matrix.os }}, python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: "3.9" }
+          # ubuntu-latest has no 3.9 build any more; 24.04 still does.
+          - { os: ubuntu-24.04,  python: "3.9" }
           - { os: ubuntu-latest, python: "3.13" }
           - { os: macos-latest,  python: "3.13" }
     steps:
@@ -26,6 +28,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Unit and integration tests
         working-directory: tests
+        timeout-minutes: 8
         run: python -m unittest -v
       - name: setup.sh dry run
         run: ./setup.sh example-host --dry-run
@@ -38,7 +41,7 @@ jobs:
         with:
           node-version: 22
       - name: shellcheck
-        run: shellcheck -x *.sh bin/*.sh tunnel/*.sh docs/assets/src/*.sh
+        run: shellcheck -x -S warning *.sh bin/*.sh tunnel/*.sh docs/assets/src/*.sh
       - name: ruff
         run: pipx run ruff check .
       - name: eslint

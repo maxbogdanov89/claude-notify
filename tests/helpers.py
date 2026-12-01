@@ -15,6 +15,12 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+if os.environ.get("CI"):
+    # A hung socket in CI would otherwise burn the whole job timeout with no clue where.
+    # This prints every thread's stack and exits instead.
+    import faulthandler
+    faulthandler.dump_traceback_later(300, exit=True)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(ROOT, "server", "notify-server.py")
 

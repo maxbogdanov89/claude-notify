@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # claude-notify — shared config lookup. Sourced, never executed.
 #
 # Sets CONFIG to the first config.env that applies and loads it if it exists:

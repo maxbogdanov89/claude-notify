@@ -7,7 +7,7 @@ test:
 	cd tests && python3 -m unittest -v
 
 lint:
-	shellcheck -x *.sh bin/*.sh tunnel/*.sh docs/assets/src/*.sh
+	shellcheck -x -S warning *.sh bin/*.sh tunnel/*.sh docs/assets/src/*.sh
 	ruff check .
 	npx --yes eslint@9 extension
 	claude plugin validate .

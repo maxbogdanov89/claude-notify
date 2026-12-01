@@ -22,6 +22,8 @@
 set -uo pipefail
 
 HOST=""
+# The tilde is expanded by the remote shell, on purpose.
+# shellcheck disable=SC2088
 REMOTE_DIR="~/claude-notify"
 PORT=22323
 DRY=0
@@ -29,7 +31,7 @@ HOOKS_FLAG=""
 
 die() { echo "error: $*" >&2; exit 1; }
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-run() { if [ "$DRY" -eq 1 ]; then printf '  [dry-run] %s\n' "$*"; else eval "$@"; fi; }
+run() { if [ "$DRY" -eq 1 ]; then printf '  [dry-run] %s\n' "$*"; else eval "$*"; fi; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -45,7 +47,6 @@ done
 [ -n "$HOST" ] || { sed -n '2,22p' "$0"; exit 2; }
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IS_MAC=0; [ "$(uname -s)" = "Darwin" ] && IS_MAC=1
 REMOTE_ABS="$REMOTE_DIR"   # replaced with the real absolute path once we can ask the host
 
 say "claude-notify setup"
