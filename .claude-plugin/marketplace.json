@@ -1,0 +1,16 @@
+{
+  "name": "maxbogdanov89",
+  "description": "Claude Code plugins by Maksym Bohdanov.",
+  "owner": {
+    "name": "Maksym Bohdanov",
+    "url": "https://github.com/maxbogdanov89"
+  },
+  "plugins": [
+    {
+      "name": "remote-notify",
+      "source": "./",
+      "description": "Desktop notifications for Claude Code running on a remote host, via a browser extension and an SSH port forward.",
+      "category": "productivity"
+    }
+  ]
+}

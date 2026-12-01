@@ -1,0 +1,17 @@
+{
+  "description": "claude-notify: start the notify server with the session, and announce finished turns and prompts that wait for you. A silent no-op until the config exists (setup.sh --plugin, or install.sh --no-hooks).",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/serverctl.sh ensure", "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/notify.sh start", "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/notify.sh done", "timeout": 10 } ] }
+    ],
+    "Notification": [
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/notify.sh input", "timeout": 10 } ] }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "remote-notify",
+  "version": "1.1.0",
+  "description": "Desktop notifications for Claude Code running on a remote host: hooks that hand each finished turn and permission prompt to claude-notify's server, which a browser extension on your laptop turns into a desktop notification.",
+  "author": {
+    "name": "Maksym Bohdanov",
+    "url": "https://github.com/maxbogdanov89"
+  },
+  "homepage": "https://github.com/maxbogdanov89/claude-notify",
+  "repository": "https://github.com/maxbogdanov89/claude-notify",
+  "license": "MIT",
+  "keywords": ["notifications", "remote", "ssh", "hooks", "browser-extension"]
+}
