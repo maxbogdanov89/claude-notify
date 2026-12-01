@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-01
+
 ### Fixed
 - The server could ignore SIGTERM and keep running: its handler raised `SystemExit`, and
   when the signal landed inside a weakref or garbage-collection callback Python printed the
@@ -145,7 +147,8 @@ Hardening from an independent review of 1.1.0.
   both machines, including a port forward that survives reboots (launchd, systemd, scheduled
   task).
 
-[Unreleased]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/maxbogdanov89/claude-notify/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/maxbogdanov89/claude-notify/compare/v1.0.0...v1.1.0
