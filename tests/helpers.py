@@ -71,6 +71,11 @@ class ServerProcess:
         wait_for_port(self.port)
         return self
 
+    def read_log(self):
+        self.log.flush()
+        with open(self.log.name, errors="replace") as fh:
+            return fh.read()
+
     def __exit__(self, *exc):
         self.proc.terminate()
         try:

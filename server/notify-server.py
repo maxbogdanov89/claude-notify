@@ -312,6 +312,8 @@ class Server:
         while True:
             try:
                 sock, addr = srv.accept()
+            except socket.timeout:
+                continue   # a wake-up for a pending SIGTERM; see main()
             except OSError as exc:
                 # EMFILE and friends: wait for connections to drain instead of dying.
                 log("accept failed: %s" % exc)
@@ -528,6 +530,10 @@ def main(argv=None):
     port = args.port or int(config.get("WS_PORT") or 22323)
     token = config.get("TOKEN", "")
 
+    # Before anything else: a SIGTERM that arrived before the handler existed would kill the
+    # process without the cleanup below.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -536,19 +542,21 @@ def main(argv=None):
         log("cannot listen on %s:%d: %s" % (args.host, port, exc))
         sys.exit(1)
     srv.listen(16)
+    # Python runs a signal handler only in the main thread, once it is between bytecodes. The
+    # kernel may deliver SIGTERM to another thread and leave accept() asleep, so the accept
+    # loop wakes up every second to let a pending handler run.
+    srv.settimeout(1)
     log("claude-notify %s listening on %s:%d (%s)" % (
         __version__, args.host, port,
         "token required" if token else "NO TOKEN — any local user can connect"))
 
-    # Written only after bind() succeeded: of two servers racing for the port, the one that
-    # lost exits before it could overwrite the winner's PID.
-    if args.pid_file:
-        with open(args.pid_file, "w") as fh:
-            fh.write("%d\n" % os.getpid())
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-
-    threading.Thread(target=pinger, daemon=True).start()
     try:
+        # Written only after bind() succeeded: of two servers racing for the port, the one
+        # that lost exits before it could overwrite the winner's PID.
+        if args.pid_file:
+            with open(args.pid_file, "w") as fh:
+                fh.write("%d\n" % os.getpid())
+        threading.Thread(target=pinger, daemon=True).start()
         Server(token).serve(srv)
     except (KeyboardInterrupt, SystemExit):
         log("bye")

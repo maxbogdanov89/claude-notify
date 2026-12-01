@@ -66,6 +66,9 @@ Hardening from an independent review of 1.1.0.
 - The Windows forward logs to `%LOCALAPPDATA%\claude-notify\tunnel.log`.
 - `uninstall.sh` refuses arguments, so `uninstall.sh --help` prints help instead of
   uninstalling.
+- The server handles SIGTERM from its first line and wakes from `accept()` every second, so
+  it always exits and removes its pid file; a signal delivered to another thread could leave
+  it running.
 - Hook commands are shell-quoted, so a project path with spaces works.
 
 ## [1.1.0] - 2026-12-01

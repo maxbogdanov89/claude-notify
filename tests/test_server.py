@@ -359,7 +359,10 @@ class PidFile(unittest.TestCase):
                 with open(pid_file) as fh:
                     self.assertEqual(int(fh.read()), server.proc.pid)
                 server.proc.send_signal(signal.SIGTERM)
-                server.proc.wait(timeout=5)
+                try:
+                    server.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.fail("still running 5 s after SIGTERM; log:\n" + server.read_log())
             self.assertFalse(os.path.exists(pid_file))
 
     def test_a_server_that_loses_the_port_leaves_the_pid_file_alone(self):
