@@ -1,0 +1,14 @@
+line-length = 100
+target-version = "py39"
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "S"]
+ignore = [
+  "UP031",  # %-formatting is used deliberately and consistently
+  "S104",   # the bind address is a CLI option; the default is loopback
+  "S324",   # SHA-1 is what RFC 6455 mandates for Sec-WebSocket-Accept
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S101", "S603", "S310", "S108"]
+"server/notify-server.py" = ["S310"]
