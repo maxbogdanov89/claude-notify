@@ -20,10 +20,12 @@ jobs:
           # ubuntu-latest has no 3.9 build any more; 24.04 still does.
           - { os: ubuntu-24.04,  python: "3.9" }
           - { os: ubuntu-latest, python: "3.13" }
-          - { os: macos-latest,  python: "3.13" }
+          # Intel: the arm64 macOS pool often never hands out a runner (jobs cancelled after
+          # sitting in the queue); what is tested here is bash 3.2, the same on both.
+          - { os: macos-15-intel, python: "3.13" }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       # macOS: the scripts must run on the bash 3.2 that ships with it, not the Homebrew
@@ -45,8 +47,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: shellcheck
@@ -71,7 +73,7 @@ jobs:
     # and the one that misreads non-ASCII scripts.
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Parse with Windows PowerShell 5.1
         shell: powershell
         run: |
