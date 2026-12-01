@@ -1,0 +1,52 @@
+name: Bug report
+description: Notifications do not arrive, setup fails, or something else is broken
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing, please run through [docs/troubleshooting.md](../blob/main/docs/troubleshooting.md) —
+        most problems are a port forward that is down or a token that does not match.
+        Remove host names, IP addresses and tokens from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: selftest
+    attributes:
+      label: Output of selftest.sh on the dev host
+      render: text
+  - type: textarea
+    id: health
+    attributes:
+      label: Output of `curl http://127.0.0.1:22323/health` on the laptop
+      render: json
+  - type: input
+    id: laptop
+    attributes:
+      label: Laptop OS and browser
+      placeholder: macOS 15.1, Chrome 131
+    validations:
+      required: true
+  - type: input
+    id: devhost
+    attributes:
+      label: Dev host OS, Python and Claude Code versions
+      placeholder: Ubuntu 24.04, Python 3.12, Claude Code 2.1.310
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - setup.sh / setup.ps1 from the laptop
+        - Claude Code plugin + setup --plugin
+        - install.sh by hand on the dev host
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Where does Claude Code run? (IDE terminal, tmux over SSH, VS Code Remote, ...)

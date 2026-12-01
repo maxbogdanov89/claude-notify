@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1280px; height: 560px; font-family: Inter, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+         background: linear-gradient(135deg, #eef1f6 0%, #dfe5ee 100%); display: flex; align-items: center;
+         justify-content: center; gap: 56px; }
+  .term { width: 520px; border-radius: 12px; background: #161b24; box-shadow: 0 20px 50px rgba(20,30,50,.25); overflow: hidden; }
+  .bar { height: 34px; background: #222a36; display: flex; align-items: center; gap: 8px; padding: 0 14px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; }
+  .bar span.t { color: #8b95a7; font-size: 13px; margin-left: 10px; }
+  pre { margin: 0; padding: 20px 22px 26px; color: #d7dde8; font: 15px/1.65 "JetBrains Mono", Menlo, Consolas, monospace; }
+  .p { color: #e8743b; } .m { color: #7d889b; } .g { color: #6cc28e; }
+  .mid { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #4a5568; font-size: 14px; }
+  .arrow { font-size: 40px; color: #5b6b85; line-height: 1; }
+  .side { display: flex; flex-direction: column; gap: 16px; }
+  .note { width: 380px; border-radius: 16px; background: rgba(255,255,255,.92); box-shadow: 0 12px 36px rgba(20,30,50,.18);
+          padding: 14px 16px; display: flex; gap: 12px; align-items: flex-start; }
+  .note img { width: 38px; height: 38px; border-radius: 9px; }
+  .note b { display: block; font-size: 14px; color: #111; }
+  .note .s { font-size: 13px; color: #333; margin-top: 2px; }
+  .note .app { font-size: 11px; color: #777; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+</style></head><body>
+  <div class="term">
+    <div class="bar"><div class="dot" style="background:#ff5f57"></div><div class="dot" style="background:#febc2e"></div>
+      <div class="dot" style="background:#28c840"></div><span class="t">ssh dev-box — IDE terminal</span></div>
+<pre><span class="m">dev-box:~/shop$</span> claude
+<span class="p">&gt;</span> refactor the checkout totals and run the tests
+<span class="m">  … 4m 12s later</span>
+<span class="g">✓</span> 38 tests passed
+<span class="m">  Stop hook → notify.sh done</span>
+<span class="m">  → 127.0.0.1:22323 → SSH forward → extension</span></pre>
+  </div>
+  <div class="mid"><div class="arrow">⟶</div><div>your laptop</div></div>
+  <div class="side">
+    <div class="note"><img src="icon.svg"><div><div class="app">Chrome · now</div>
+      <b>Claude Code — shop</b><div class="s">Task finished</div></div></div>
+    <div class="note"><img src="icon.svg"><div><div class="app">Chrome · now</div>
+      <b>Claude Code — api</b><div class="s">Claude needs your permission to use Bash</div></div></div>
+  </div>
+</body></html>
