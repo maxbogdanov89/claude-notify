@@ -6,21 +6,33 @@ laptop and reaches this port through an SSH local forward). Standard library onl
 
 One port speaks two protocols:
 
-  POST /notify   {"title":..., "body":..., "subtitle":..., "event":...}  -> 204
+  POST /notify   {"title":..., "body":..., "subtitle":..., "event":...}  -> 200
                  broadcast to every connected browser
-  GET  /health                          -> 200 {"clients":N,"host":...,"pid":...}
-  GET  /  with Upgrade: websocket                                       -> WebSocket stream
+  GET  /health                          -> 200 {"clients":N,"host":...,"pid":...,"version":...}
+  GET  /?token=...  with Upgrade: websocket                             -> WebSocket stream
+
+Who may talk to it:
+
+  * Only the loopback interface by default. The port reaches your laptop through SSH, never
+    through a network interface.
+  * No web page. A browser sends an Origin header with every WebSocket handshake and every
+    cross-site request, and loopback ports are reachable from any tab — so any request that
+    carries an Origin other than a browser extension's is refused outright.
+  * With TOKEN set in config.env, only holders of it: POST /notify needs
+    "Authorization: Bearer <token>", and a WebSocket needs ?token=<token>. On a host shared
+    with other users, that is what keeps them from reading or forging your notifications.
 
 The server pings each WebSocket every PING_SECONDS. That is not just a liveness check: an
 MV3 service worker is killed after ~30s idle, and WebSocket activity resets that timer, so
 the ping is what keeps the extension alive without polling.
 
-Usage:  notify-server.py [--port 22323] [--host 127.0.0.1]
+Usage:  notify-server.py [--config PATH] [--port 22323] [--host 127.0.0.1]
 """
 
 import argparse
 import base64
 import hashlib
+import hmac
 import json
 import os
 import socket
@@ -28,9 +40,20 @@ import struct
 import sys
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
+
+__version__ = "1.1.0"
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 PING_SECONDS = 20
+MAX_MESSAGE = 64 * 1024          # request bodies and client frames; notifications are tiny
+EXTENSION_ORIGIN = "chrome-extension://"
+
+# Close codes. 4000-4999 are reserved for applications; 4401 mirrors HTTP 401 so the
+# extension can tell "wrong token" from "nobody listening".
+CLOSE_NORMAL = 1000
+CLOSE_TOO_BIG = 1009
+CLOSE_BAD_TOKEN = 4401
 
 clients = []
 clients_lock = threading.Lock()
@@ -39,6 +62,25 @@ clients_lock = threading.Lock()
 def log(msg):
     sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), msg))
     sys.stderr.flush()
+
+
+def load_config(path):
+    """Read KEY="value" lines from a shell-style config.env. Missing file -> {}."""
+    values = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                values[key.strip()] = value
+    except OSError:
+        pass
+    return values
 
 
 # ── WebSocket framing ────────────────────────────────────────────────────────
@@ -58,8 +100,20 @@ def ws_frame(payload: bytes, opcode: int = 0x1) -> bytes:
     return bytes(header) + payload
 
 
-def ws_read_frame(sock):
-    """Client -> server frame. Returns (opcode, payload) or None when the peer is gone."""
+def ws_close_frame(code: int, reason: str = "") -> bytes:
+    return ws_frame(struct.pack(">H", code) + reason.encode("utf-8"), 0x8)
+
+
+class FrameTooBig(Exception):
+    pass
+
+
+def ws_read_frame(sock, limit=MAX_MESSAGE):
+    """Client -> server frame. Returns (opcode, payload) or None when the peer is gone.
+
+    Raises FrameTooBig before reading a payload larger than `limit`, so a misbehaving
+    client cannot make the server allocate whatever length it claims.
+    """
     def recv_exact(n):
         buf = b""
         while len(buf) < n:
@@ -85,6 +139,8 @@ def ws_read_frame(sock):
         if not ext:
             return None
         length = struct.unpack(">Q", ext)[0]
+    if length > limit:
+        raise FrameTooBig(length)
     mask = recv_exact(4) if masked else None
     if masked and mask is None:
         return None
@@ -96,28 +152,53 @@ def ws_read_frame(sock):
     return opcode, payload
 
 
+def ws_accept_key(key: str) -> str:
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+
+class Client:
+    """One browser connection. Frames come from three threads — the broadcast, the pinger
+    and the socket's own reader answering pings — so every write goes through one lock;
+    two interleaved sendall() calls would corrupt the stream."""
+
+    def __init__(self, sock, addr):
+        self.sock = sock
+        self.addr = addr
+        self.lock = threading.Lock()
+
+    def send(self, data: bytes):
+        with self.lock:
+            self.sock.sendall(data)
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def drop(client):
+    with clients_lock:
+        if client in clients:
+            clients.remove(client)
+    client.close()
+
+
 # ── Broadcast ────────────────────────────────────────────────────────────────
 
-def broadcast(message: dict):
+def broadcast(message: dict) -> int:
     data = ws_frame(json.dumps(message).encode("utf-8"))
-    dead = []
     with clients_lock:
         targets = list(clients)
-    for sock in targets:
+    delivered = 0
+    for client in targets:
         try:
-            sock.sendall(data)
-        except Exception:
-            dead.append(sock)
-    if dead:
-        with clients_lock:
-            for sock in dead:
-                if sock in clients:
-                    clients.remove(sock)
-                try:
-                    sock.close()
-                except Exception:
-                    pass
-    log("notify %r -> %d client(s)" % (message.get("body"), len(targets) - len(dead)))
+            client.send(data)
+            delivered += 1
+        except OSError:
+            drop(client)
+    log("notify %r -> %d client(s)" % (message.get("body"), delivered))
+    return delivered
 
 
 def pinger():
@@ -125,16 +206,14 @@ def pinger():
         time.sleep(PING_SECONDS)
         with clients_lock:
             targets = list(clients)
-        for sock in targets:
+        for client in targets:
             try:
-                sock.sendall(ws_frame(b"", 0x9))  # ping
-            except Exception:
-                with clients_lock:
-                    if sock in clients:
-                        clients.remove(sock)
+                client.send(ws_frame(b"", 0x9))
+            except OSError:
+                drop(client)
 
 
-# ── Connection handling ──────────────────────────────────────────────────────
+# ── HTTP ─────────────────────────────────────────────────────────────────────
 
 def read_request(sock):
     buf = b""
@@ -143,7 +222,7 @@ def read_request(sock):
         if not chunk:
             return None, None, b""
         buf += chunk
-        if len(buf) > 64 * 1024:
+        if len(buf) > MAX_MESSAGE:
             return None, None, b""
     head, _, rest = buf.partition(b"\r\n\r\n")
     lines = head.decode("latin-1").split("\r\n")
@@ -157,119 +236,191 @@ def read_request(sock):
 
 
 def http_reply(sock, status, body=b"", ctype="application/json"):
+    # Deliberately no Access-Control-Allow-Origin: no web page has any business reading
+    # these responses.
     sock.sendall(
         ("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
-         "Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
-         % (status, ctype, len(body))).encode() + body
+         "Connection: close\r\n\r\n" % (status, ctype, len(body))).encode() + body
     )
 
 
-def handle(sock, addr):
-    try:
-        sock.settimeout(10)
-        request_line, headers, rest = read_request(sock)
-        if not request_line:
-            sock.close()
-            return
-        method, _, tail = request_line.partition(" ")
-        path = tail.split(" ")[0]
+def token_matches(expected, given):
+    if not expected:
+        return True
+    return hmac.compare_digest(expected.encode("utf-8"), (given or "").encode("utf-8"))
 
-        if headers.get("upgrade", "").lower() == "websocket":
-            key = headers.get("sec-websocket-key", "")
-            accept = base64.b64encode(
-                hashlib.sha1((key + WS_GUID).encode()).digest()
-            ).decode()
-            sock.sendall(
-                ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
-                 "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % accept).encode()
-            )
-            sock.settimeout(None)
-            with clients_lock:
-                clients.append(sock)
-            log("browser connected from %s (%d total)" % (addr[0], len(clients)))
-            sock.sendall(ws_frame(json.dumps(
-                {"event": "hello", "title": "claude-notify", "body": "connected"}
-            ).encode()))
-            try:
-                while True:
-                    frame = ws_read_frame(sock)
-                    if frame is None:
-                        break
-                    opcode, payload = frame
-                    if opcode == 0x8:      # close
-                        break
-                    if opcode == 0x9:      # ping -> pong
-                        sock.sendall(ws_frame(payload, 0xA))
-            except Exception:
-                pass
-            with clients_lock:
-                if sock in clients:
-                    clients.remove(sock)
-            log("browser disconnected (%d left)" % len(clients))
-            sock.close()
-            return
 
-        if method == "POST" and path.startswith("/notify"):
-            length = int(headers.get("content-length", "0") or 0)
-            body = rest
-            while len(body) < length:
-                chunk = sock.recv(length - len(body))
-                if not chunk:
-                    break
-                body += chunk
-            try:
-                message = json.loads(body.decode("utf-8") or "{}")
-            except Exception:
-                http_reply(sock, "400 Bad Request", b'{"error":"bad json"}')
+class Server:
+    def __init__(self, token=""):
+        self.token = token
+
+    def handle(self, sock, addr):
+        try:
+            sock.settimeout(10)
+            request_line, headers, rest = read_request(sock)
+            if not request_line:
                 sock.close()
                 return
-            broadcast(message)
-            http_reply(sock, "200 OK", b'{"ok":true}')
+            method, _, tail = request_line.partition(" ")
+            target = urlsplit(tail.split(" ")[0])
+            path = target.path
+
+            origin = headers.get("origin")
+            if origin is not None and not origin.startswith(EXTENSION_ORIGIN):
+                log("refused origin %r" % origin)
+                http_reply(sock, "403 Forbidden", b'{"error":"origin not allowed"}')
+                sock.close()
+                return
+
+            if headers.get("upgrade", "").lower() == "websocket":
+                given = parse_qs(target.query).get("token", [""])[0]
+                self.websocket(sock, addr, headers, token_matches(self.token, given))
+                return
+
+            if method == "POST" and path == "/notify":
+                self.notify(sock, headers, rest)
+                return
+
+            if method == "GET" and path == "/health":
+                with clients_lock:
+                    n = len(clients)
+                # The hostname is here so a /health check from a laptop can tell whether it
+                # is talking to the dev host through the forward, or to a stray local server
+                # that grabbed the same port. That distinction is invisible otherwise.
+                http_reply(sock, "200 OK", json.dumps({
+                    "clients": n,
+                    "host": socket.gethostname(),
+                    "pid": os.getpid(),
+                    "version": __version__,
+                    "auth": bool(self.token),
+                }).encode())
+                sock.close()
+                return
+
+            http_reply(sock, "404 Not Found", b'{"error":"not found"}')
+            sock.close()
+        except Exception as exc:  # one bad connection must never take the server down
+            log("connection error: %s" % exc)
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def notify(self, sock, headers, rest):
+        auth = headers.get("authorization", "")
+        given = auth[7:] if auth.lower().startswith("bearer ") else ""
+        if not token_matches(self.token, given):
+            http_reply(sock, "401 Unauthorized", b'{"error":"bad token"}')
             sock.close()
             return
-
-        if method == "GET" and path.startswith("/health"):
-            with clients_lock:
-                n = len(clients)
-            # The hostname is here so a /health check from a laptop can tell whether it is
-            # talking to the dev host through the forward, or to a stray local server that
-            # grabbed the same port. That distinction is invisible otherwise.
-            http_reply(sock, "200 OK", json.dumps({
-                "clients": n,
-                "host": socket.gethostname(),
-                "pid": os.getpid(),
-            }).encode())
-            sock.close()
-            return
-
-        http_reply(sock, "404 Not Found", b'{"error":"not found"}')
-        sock.close()
-    except Exception as exc:
-        log("connection error: %s" % exc)
         try:
+            length = int(headers.get("content-length", "0") or 0)
+        except ValueError:
+            length = -1
+        if length < 0 or length > MAX_MESSAGE:
+            http_reply(sock, "413 Payload Too Large", b'{"error":"too large"}')
             sock.close()
-        except Exception:
+            return
+        body = rest
+        while len(body) < length:
+            chunk = sock.recv(length - len(body))
+            if not chunk:
+                break
+            body += chunk
+        try:
+            message = json.loads(body.decode("utf-8") or "{}")
+            if not isinstance(message, dict):
+                raise ValueError("not an object")
+        except ValueError:
+            http_reply(sock, "400 Bad Request", b'{"error":"bad json"}')
+            sock.close()
+            return
+        delivered = broadcast(message)
+        http_reply(sock, "200 OK", json.dumps({"ok": True, "delivered": delivered}).encode())
+        sock.close()
+
+    def websocket(self, sock, addr, headers, authorized):
+        key = headers.get("sec-websocket-key", "")
+        if not key:
+            http_reply(sock, "400 Bad Request", b'{"error":"missing Sec-WebSocket-Key"}')
+            sock.close()
+            return
+        sock.sendall(
+            ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+             "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n"
+             % ws_accept_key(key)).encode()
+        )
+        if not authorized:
+            # Finish the handshake and close with a distinct code rather than answering 401:
+            # a browser reports every failed handshake as the same opaque error, and "wrong
+            # token" deserves a better message than "nothing is listening".
+            log("browser from %s refused: bad token" % addr[0])
+            try:
+                sock.sendall(ws_close_frame(CLOSE_BAD_TOKEN, "invalid token"))
+            finally:
+                sock.close()
+            return
+
+        sock.settimeout(None)
+        client = Client(sock, addr)
+        with clients_lock:
+            clients.append(client)
+            total = len(clients)
+        log("browser connected from %s (%d total)" % (addr[0], total))
+        try:
+            client.send(ws_frame(json.dumps(
+                {"event": "hello", "title": "claude-notify", "body": "connected",
+                 "version": __version__}
+            ).encode()))
+            while True:
+                frame = ws_read_frame(sock)
+                if frame is None:
+                    break
+                opcode, payload = frame
+                if opcode == 0x8:      # close: echo it, as RFC 6455 asks
+                    client.send(ws_close_frame(CLOSE_NORMAL))
+                    break
+                if opcode == 0x9:      # ping -> pong
+                    client.send(ws_frame(payload, 0xA))
+        except FrameTooBig:
+            try:
+                client.send(ws_close_frame(CLOSE_TOO_BIG, "message too big"))
+            except OSError:
+                pass
+        except OSError:
             pass
+        drop(client)
+        with clients_lock:
+            left = len(clients)
+        log("browser disconnected (%d left)" % left)
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="claude-notify loopback server")
+    ap.add_argument("--config", help="config.env to read WS_PORT and TOKEN from")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int,
-                    default=int(os.environ.get("WS_PORT", "22323")))
-    args = ap.parse_args()
+    ap.add_argument("--port", type=int, help="overrides WS_PORT from the config")
+    ap.add_argument("--version", action="version", version="%(prog)s " + __version__)
+    args = ap.parse_args(argv)
+
+    config = load_config(args.config) if args.config else {}
+    port = args.port or int(config.get("WS_PORT") or 22323)
+    token = config.get("TOKEN", "")
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((args.host, args.port))
+    srv.bind((args.host, port))
     srv.listen(16)
-    log("listening on %s:%d" % (args.host, args.port))
+    log("claude-notify %s listening on %s:%d (%s)" % (
+        __version__, args.host, port,
+        "token required" if token else "NO TOKEN — any local user can connect"))
 
+    server = Server(token)
     threading.Thread(target=pinger, daemon=True).start()
     try:
         while True:
             sock, addr = srv.accept()
-            threading.Thread(target=handle, args=(sock, addr), daemon=True).start()
+            threading.Thread(target=server.handle, args=(sock, addr), daemon=True).start()
     except KeyboardInterrupt:
         log("bye")
 

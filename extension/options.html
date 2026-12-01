@@ -4,33 +4,46 @@
   <meta charset="utf-8">
   <title>claude-notify</title>
   <style>
+    :root { color-scheme: light dark; }
     body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
            margin: 24px; max-width: 36rem; }
     h1 { font-size: 1.15rem; margin: 0 0 .25rem; }
-    p  { color: #555; margin: 0 0 1rem; }
+    p  { opacity: .75; margin: 0 0 1rem; }
     label { display: block; font-weight: 600; margin-bottom: .35rem; }
-    input { font: inherit; padding: .4rem .5rem; width: 8rem; }
+    input { font: inherit; padding: .4rem .5rem; }
+    #port { width: 8rem; }
+    #token { width: 22rem; max-width: 100%; }
     button { font: inherit; padding: .4rem 1rem; margin-right: .5rem; }
-    code { background: #f2f2f2; padding: .1rem .3rem; border-radius: 3px; }
+    code { background: rgba(127, 127, 127, .15); padding: .1rem .3rem; border-radius: 3px; }
     .row { margin-bottom: 1rem; }
+    .muted { opacity: .7; font-size: 13px; }
     #state { font-weight: 600; }
     .connected { color: #1a7f45; }
-    .disconnected { color: #b3341f; }
-    #hint { color: #666; font-size: 13px; }
+    .disconnected { color: #c2412b; }
+    #hint { opacity: .8; font-size: 13px; }
   </style>
 </head>
 <body>
   <h1>claude-notify</h1>
-  <p>Port on <code>127.0.0.1</code> where the dev host's notify server is forwarded. Three
-     things have to agree: this field, <code>WS_PORT</code> in <code>config.env</code> on the
-     dev host, and the <code>-L</code> port of whatever holds the forward — the launchd agent,
-     systemd unit or scheduled task that <code>setup.sh</code> / <code>setup.ps1</code>
-     installed, or a <code>LocalForward</code> line if you set it up by hand. The
+  <p>Port on <code>127.0.0.1</code> where the dev host's notify server is forwarded. It must
+     match <code>WS_PORT</code> in the dev host's config and the <code>-L</code> port of
+     whatever holds the forward — the launchd agent, systemd unit or scheduled task that
+     <code>setup.sh</code> / <code>setup.ps1</code> installed, or your IDE. The
      <b>tunnel</b> line below says whether anything is actually answering.</p>
 
   <div class="row">
     <label for="port">Port</label>
     <input id="port" type="number" min="1" max="65535">
+  </div>
+
+  <div class="row">
+    <label for="token">Access token</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false">
+    <div class="muted">Print it on the dev host with <code>bin/serverctl.sh token</code>.
+      Currently: <span id="token-source">…</span></div>
+  </div>
+
+  <div class="row">
     <button id="save">Save</button>
   </div>
 
@@ -45,6 +58,6 @@
     <button id="test">Send test notification</button>
   </div>
 
-  <script src="options.js"></script>
+  <script type="module" src="options.js"></script>
 </body>
 </html>

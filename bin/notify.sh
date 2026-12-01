@@ -12,18 +12,17 @@
 #   notify.sh input   <- Notification hook:     "needs your input"
 #
 # Every path exits 0 and never blocks the turn. With no config.env it is a silent no-op.
+# Where config.env is looked up: bin/config.sh.
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CONFIG="$ROOT/config.env"
 STATE_DIR="${TMPDIR:-/tmp}/claude-notify-$(id -u)"
 
+# shellcheck source=bin/config.sh
+. "$ROOT/bin/config.sh"
 [ -r "$CONFIG" ] || exit 0
-# shellcheck disable=SC1090
-. "$CONFIG"
 
-: "${WS_PORT:=22323}"
 : "${MIN_SECONDS:=60}"
 : "${TITLE:=Claude Code}"
 : "${TEXT_DONE:=Task finished}"
@@ -78,16 +77,21 @@ esac
     >> "$STATE_DIR/payload.log" 2>/dev/null
 
 # Fire and forget: a stopped server or a closed laptop must never delay the turn.
+# The token travels in the environment, not on the command line: argv is visible to every
+# user on the host through ps, the environment of someone else's process is not.
 (
+    CLAUDE_NOTIFY_TOKEN="$TOKEN" \
     python3 - "$WS_PORT" "$TITLE" "$BODY" "$(basename "$CWD")" "$EVENT" <<'PY'
-import json, sys, urllib.request
+import json, os, sys, urllib.request
 
 port, title, body, subtitle, event = sys.argv[1:6]
 payload = json.dumps({"title": title, "body": body,
                       "subtitle": subtitle, "event": event}).encode()
+headers = {"Content-Type": "application/json"}
+if os.environ.get("CLAUDE_NOTIFY_TOKEN"):
+    headers["Authorization"] = "Bearer " + os.environ["CLAUDE_NOTIFY_TOKEN"]
 req = urllib.request.Request("http://127.0.0.1:%s/notify" % port,
-                             data=payload,
-                             headers={"Content-Type": "application/json"})
+                             data=payload, headers=headers)
 try:
     urllib.request.urlopen(req, timeout=3).read()
 except Exception:

@@ -9,7 +9,8 @@
 // this worker alive. The alarm below is the belt-and-braces path: if the worker was killed
 // anyway (browser restart, crash, suspended machine), the alarm wakes it and reconnects.
 
-const DEFAULT_PORT = 22323;
+import { getSettings, socketUrl, CLOSE_BAD_TOKEN } from './settings.js';
+
 const KEEPALIVE_MINUTES = 0.5;
 const BACKOFF_MIN_MS = 1000;
 const BACKOFF_MAX_MS = 30000;
@@ -19,13 +20,9 @@ let connecting = false;
 let backoff = BACKOFF_MIN_MS;
 let lastError = '';
 let lastConnected = 0;
+let serverVersion = '';
 
 const log = (...args) => console.log('[claude-notify]', ...args);
-
-async function getPort() {
-  const { port } = await chrome.storage.sync.get({ port: DEFAULT_PORT });
-  return port || DEFAULT_PORT;
-}
 
 function show(message) {
   const title = message.title || 'Claude Code';
@@ -51,6 +48,10 @@ function state() {
   return ['connecting', 'connected', 'closing', 'disconnected'][socket.readyState] || 'unknown';
 }
 
+function isLive(ws) {
+  return ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING);
+}
+
 // Tear a socket down deliberately. Detaching the handlers first is the whole point: a
 // stale onclose firing later would null out `socket` after connect() has already put a NEW
 // socket there, orphaning a live connection that the server still counts as a client. Every
@@ -60,28 +61,23 @@ function dropSocket() {
   socket = null;
   if (!ws) return;
   ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
-  try { ws.close(); } catch (err) {}
+  try { ws.close(); } catch (err) { /* already closed */ }
 }
 
 async function connect() {
-  if (connecting) return;
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
+  if (connecting || isLive(socket)) return;
   connecting = true;
-  let port;
+  let settings;
   try {
-    port = await getPort();
+    settings = await getSettings();
   } finally {
     connecting = false;
   }
   // Another call may have won the race while we were awaiting storage.
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
-    return;
-  }
+  if (isLive(socket)) return;
 
-  const url = `ws://127.0.0.1:${port}/`;
-  log('connecting to', url);
+  const url = socketUrl(settings);
+  log('connecting to port', settings.port, settings.token ? 'with a token' : 'without a token');
 
   let ws;
   try {
@@ -97,9 +93,7 @@ async function connect() {
   // Every handler checks it is still the current socket, so a late event from a superseded
   // connection can never touch shared state.
   ws.onopen = () => {
-    if (socket !== ws) { try { ws.close(); } catch (err) {} return; }
-    backoff = BACKOFF_MIN_MS;
-    lastError = '';
+    if (socket !== ws) { try { ws.close(); } catch (err) { /* ignore */ } return; }
     lastConnected = Date.now();
     log('connected');
   };
@@ -113,15 +107,25 @@ async function connect() {
       log('unparseable frame:', event.data);
       return;
     }
-    // The server greets every new connection; that is a liveness signal, not a notification.
-    if (message.event === 'hello') { log('server said hello'); return; }
+    // The server greets every accepted connection; that is a liveness signal, not a
+    // notification. Only now is the connection known to be authorised, so only now does
+    // the backoff reset.
+    if (message.event === 'hello') {
+      backoff = BACKOFF_MIN_MS;
+      lastError = '';
+      serverVersion = message.version || '';
+      log('server said hello', serverVersion);
+      return;
+    }
     show(message);
   };
 
   ws.onclose = (event) => {
     if (socket !== ws) return;
     log('closed', event.code, event.reason || '');
-    lastError = `closed (code ${event.code})`;
+    lastError = event.code === CLOSE_BAD_TOKEN
+      ? 'the server rejected the token — copy it again from the dev host (bin/serverctl.sh token)'
+      : `closed (code ${event.code})`;
     socket = null;
     scheduleReconnect();
   };
@@ -143,7 +147,9 @@ function scheduleReconnect() {
 // Options page asks for status and can trigger a local test notification.
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg?.type === 'status') {
-    getPort().then((port) => respond({ state: state(), port, lastError, lastConnected }));
+    getSettings().then(({ port }) => respond({
+      state: state(), port, lastError, lastConnected, serverVersion
+    }));
     return true;
   }
   if (msg?.type === 'test') {
@@ -157,6 +163,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     connect().then(() => respond({ ok: true }));
     return true;
   }
+  return false;
 });
 
 chrome.runtime.onStartup.addListener(connect);
@@ -168,7 +175,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'keepalive') connect();
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.port) { dropSocket(); connect(); }
+  if (changes.port || changes.token) {
+    dropSocket();
+    backoff = BACKOFF_MIN_MS;
+    connect();
+  }
 });
 
 connect();
