@@ -33,7 +33,7 @@ class HookCase(unittest.TestCase):
         env = {
             "PATH": os.environ["PATH"],
             "HOME": self.home,
-            "TMPDIR": self.state,
+            "XDG_RUNTIME_DIR": self.state,
             "CLAUDE_NOTIFY_CONFIG": config or self.config,
         }
         started = time.time()
@@ -42,7 +42,7 @@ class HookCase(unittest.TestCase):
         return result, time.time() - started
 
     def stamp_path(self, session):
-        return os.path.join(self.state, "claude-notify-%d" % os.getuid(), session + ".start")
+        return os.path.join(self.state, "claude-notify", session + ".start")
 
 
 class NoConfig(HookCase):
@@ -95,7 +95,7 @@ class Events(HookCase):
         with CaptureServer() as capture:
             self.write_config(capture.port)
             env_payload = "not json at all"
-            env = {"PATH": os.environ["PATH"], "HOME": self.home, "TMPDIR": self.state,
+            env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.state,
                    "CLAUDE_NOTIFY_CONFIG": self.config}
             result = subprocess.run([NOTIFY, "done"], input=env_payload.encode(), env=env,
                                     capture_output=True, timeout=10)

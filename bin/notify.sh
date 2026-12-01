@@ -17,11 +17,11 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-STATE_DIR="${TMPDIR:-/tmp}/claude-notify-$(id -u)"
 
 # shellcheck source=bin/config.sh
 . "$ROOT/bin/config.sh"
 [ -r "$CONFIG" ] || exit 0
+STATE_DIR="$(cn_private_dir 2>/dev/null)" || exit 0
 
 : "${MIN_SECONDS:=60}"
 : "${TITLE:=Claude Code}"
@@ -42,10 +42,9 @@ except Exception:
 }
 
 SESSION="$(json_field session_id)"; [ -n "$SESSION" ] || SESSION="default"
+SESSION="${SESSION//[^A-Za-z0-9._-]/_}"   # it becomes a file name
 CWD="$(json_field cwd)";           [ -n "$CWD" ]     || CWD="$PWD"
 STAMP="$STATE_DIR/$SESSION.start"
-
-mkdir -p "$STATE_DIR" 2>/dev/null
 
 if [ "$EVENT" = "start" ]; then
     date +%s > "$STAMP" 2>/dev/null

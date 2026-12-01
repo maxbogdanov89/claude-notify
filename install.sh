@@ -42,33 +42,37 @@ echo "  config:   $CONFIG"
 echo "  settings: $SETTINGS"
 echo
 
+# A pre-1.1 config inside the project moves to the shared location, where the plugin's
+# hooks look for it too. Moved, not copied: two configs would drift apart.
+if [ "$CONFIG" = "$ROOT/config.env" ]; then
+    mkdir -p "$(dirname "$CONFIG_XDG")"
+    mv "$CONFIG" "$CONFIG_XDG"
+    CONFIG="$CONFIG_XDG"
+    echo "* moved the config to $CONFIG"
+fi
+
 if [ ! -f "$CONFIG" ]; then
     mkdir -p "$(dirname "$CONFIG")"
     (umask 077 && cp "$ROOT/config.env.example" "$CONFIG")
     echo "* created $CONFIG from the example"
 else
-    echo "* config already present, left untouched"
+    echo "* config already present, kept"
 fi
+chmod 600 "$CONFIG"
 
 # Every install gets its own token. A config from before 1.1 has none: add one, so an
 # upgrade closes the gap instead of silently keeping the server open to every local user.
-if ! grep -q '^TOKEN="..*"' "$CONFIG"; then
-    token="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-    if grep -q '^TOKEN=' "$CONFIG"; then
-        sed -i.bak "s|^TOKEN=.*|TOKEN=\"$token\"|" "$CONFIG" && rm -f "$CONFIG.bak"
-    else
-        printf '\n# Shared secret between the hooks, the server and the extension.\nTOKEN="%s"\n' \
-            "$token" >> "$CONFIG"
-    fi
-    chmod 600 "$CONFIG"
+if [ -z "$TOKEN" ]; then
+    cn_config_set TOKEN "$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
     echo "* generated an access token"
 fi
 if [ -n "$NEW_PORT" ]; then
-    sed -i.bak "s|^WS_PORT=.*|WS_PORT=\"$NEW_PORT\"|" "$CONFIG" && rm -f "$CONFIG.bak"
+    cn_config_set WS_PORT "$NEW_PORT"
     echo "* port set to $NEW_PORT"
 fi
-# shellcheck disable=SC1090
-. "$CONFIG"
+CLAUDE_NOTIFY_CONFIG="$CONFIG"
+# shellcheck source=bin/config.sh
+. "$ROOT/bin/config.sh"
 
 if [ "$WITH_HOOKS" -eq 0 ]; then
     echo "* hooks NOT registered (--no-hooks)"
@@ -77,25 +81,9 @@ else
 mkdir -p "$(dirname "$SETTINGS")"
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 cp "$SETTINGS" "$SETTINGS.bak-$(date +%Y%m%d-%H%M%S)"
-
-ROOT="$ROOT" SETTINGS="$SETTINGS" python3 - <<'PY'
-import json, os, collections
-settings, root = os.environ['SETTINGS'], os.environ['ROOT']
-with open(settings) as fh:
-    data = json.load(fh, object_pairs_hook=collections.OrderedDict)
-hooks = data.setdefault('hooks', collections.OrderedDict())
-cmd = lambda arg: {"hooks": [{"type": "command",
-                              "command": f"{root}/bin/notify.sh {arg}",
-                              "timeout": 10}]}
-for event, arg in (("UserPromptSubmit", "start"), ("Stop", "done"), ("Notification", "input")):
-    # Drop our own previous entries (including ones from an older install path) and re-add.
-    entries = [e for e in hooks.get(event, []) if '/bin/notify.sh' not in json.dumps(e)]
-    hooks[event] = entries + [cmd(arg)]
-with open(settings, 'w') as fh:
-    json.dump(data, fh, indent=2, ensure_ascii=False)
-    fh.write('\n')
-print("* hooks registered: UserPromptSubmit, Stop, Notification")
-PY
+# Replaces our own previous items, including ones left by an older install path.
+python3 "$ROOT/bin/settings-hooks.py" add "$SETTINGS" "$ROOT"
+echo "* hooks registered: UserPromptSubmit, Stop, Notification"
 
 fi
 

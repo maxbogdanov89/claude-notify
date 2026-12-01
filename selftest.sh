@@ -34,7 +34,7 @@ else
             fail "browser connected" "no extension attached — check the SSH local forward on your laptop, that the extension is loaded, and its token" ;;
         *)
             pass "browser connected ($health)"
-            MIN_SECONDS=0 "$ROOT/bin/notify.sh" "done" <<< '{"session_id":"selftest","cwd":"'"$PWD"'"}' \
+            "$ROOT/bin/notify.sh" "done" <<< '{"session_id":"selftest","cwd":"'"$PWD"'"}' \
                 && pass "notification sent — look at your laptop" \
                 || fail "notification sent" "the hook returned non-zero" ;;
     esac

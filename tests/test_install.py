@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -141,6 +142,105 @@ class Uninstall(InstallCase):
         self.install()
         self.run_script(UNINSTALL)
         self.assertTrue(os.path.exists(self.config))
+
+
+class OnlyOurHooks(InstallCase):
+    """Another tool may ship its own bin/notify.sh; only items that are ours are touched."""
+
+    def write_settings(self, data):
+        os.makedirs(os.path.dirname(self.settings), exist_ok=True)
+        with open(self.settings, "w") as fh:
+            json.dump(data, fh)
+
+    def test_a_different_notify_sh_survives_install_and_uninstall(self):
+        other_dir = os.path.join(self.home, "other-tool", "bin")
+        os.makedirs(other_dir)
+        other = {"type": "command", "command": os.path.join(other_dir, "notify.sh") + " done"}
+        flags = {"type": "command", "command": "/opt/x/bin/notify.sh --slack"}
+        open(os.path.join(other_dir, "notify.sh"), "w").close()
+        self.write_settings({"hooks": {"Stop": [{"hooks": [other]}, {"hooks": [flags]}]}})
+        self.install()
+        self.assertIn({"hooks": [other]}, self.load_settings()["hooks"]["Stop"])
+        self.run_script(UNINSTALL)
+        self.assertEqual(self.load_settings()["hooks"],
+                         {"Stop": [{"hooks": [other]}, {"hooks": [flags]}]})
+
+    def test_a_shared_group_keeps_its_other_hooks_and_matcher(self):
+        ours = {"type": "command", "command": ROOT + "/bin/notify.sh input"}
+        group = {"matcher": "permission_prompt", "hooks": [FOREIGN, ours]}
+        self.write_settings({"hooks": {"Notification": [group]}})
+        self.run_script(UNINSTALL)
+        self.assertEqual(self.load_settings()["hooks"]["Notification"],
+                         [{"matcher": "permission_prompt", "hooks": [FOREIGN]}])
+
+    def test_a_project_path_with_spaces_is_quoted(self):
+        self.install()
+        command = self.our_commands("Stop")[0]
+        self.assertEqual(command, ROOT + "/bin/notify.sh done" if " " not in ROOT
+                         else "'%s/bin/notify.sh' done" % ROOT)
+
+
+class ConfigEdits(InstallCase):
+    def write_config(self, text):
+        os.makedirs(os.path.dirname(self.config), exist_ok=True)
+        with open(self.config, "w") as fh:
+            fh.write(text)
+
+    def test_a_token_in_single_quotes_is_kept(self):
+        self.write_config("TOKEN='abcdef'\n")
+        self.install()
+        with open(self.config) as fh:
+            self.assertIn("TOKEN='abcdef'", fh.read())
+
+    def test_port_is_added_when_the_config_has_no_port_line(self):
+        self.write_config('TOKEN="abcdef"\n# comment\n')
+        self.install("--port", "24001")
+        with open(self.config) as fh:
+            text = fh.read()
+        self.assertIn("# comment", text)
+        self.assertEqual(self.config_value("WS_PORT"), "24001")
+        self.assertEqual(self.config_value("TOKEN"), "abcdef")
+
+    def test_an_exported_token_does_not_count_as_configured(self):
+        self.write_config('WS_PORT="22323"\n')
+        self.env["TOKEN"] = "from-the-environment"
+        self.install()
+        self.assertNotEqual(self.config_value("TOKEN"), "from-the-environment")
+        self.assertTrue(self.config_value("TOKEN"))
+
+
+class LegacyConfig(InstallCase):
+    """A pre-1.1 install kept config.env in the project; the plugin looks in ~/.config."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = os.path.join(self.home, "project")
+        os.mkdir(self.project)
+        for name in ("install.sh", "config.env.example"):
+            shutil.copy2(os.path.join(ROOT, name), self.project)
+        shutil.copytree(os.path.join(ROOT, "bin"), os.path.join(self.project, "bin"))
+        shutil.copytree(os.path.join(ROOT, "server"), os.path.join(self.project, "server"))
+        del self.env["CLAUDE_NOTIFY_CONFIG"]
+
+    def test_install_moves_it_to_the_shared_location(self):
+        legacy = os.path.join(self.project, "config.env")
+        with open(legacy, "w") as fh:
+            fh.write('WS_PORT="23000"\nTOKEN="old-secret"\n')
+        self.run_script(os.path.join(self.project, "install.sh"), "--no-start", "--no-hooks")
+        self.assertFalse(os.path.exists(legacy))
+        self.assertEqual(self.config_value("TOKEN"), "old-secret")
+        self.assertEqual(self.config_value("WS_PORT"), "23000")
+        self.assertEqual(stat.S_IMODE(os.stat(self.config).st_mode), 0o600)
+
+    def test_the_shared_config_wins_over_a_stale_project_copy(self):
+        os.makedirs(os.path.dirname(self.config))
+        with open(self.config, "w") as fh:
+            fh.write('TOKEN="shared"\n')
+        with open(os.path.join(self.project, "config.env"), "w") as fh:
+            fh.write('TOKEN="stale"\n')
+        token = subprocess.run([os.path.join(self.project, "bin", "serverctl.sh"), "token"],
+                               env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(token.stdout.strip(), "shared")
 
 
 if __name__ == "__main__":

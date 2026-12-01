@@ -12,23 +12,8 @@ SETTINGS="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 
 if [ -f "$SETTINGS" ]; then
     cp "$SETTINGS" "$SETTINGS.bak-$(date +%Y%m%d-%H%M%S)"
-    SETTINGS="$SETTINGS" python3 - <<'PY'
-import json, os, collections
-settings = os.environ['SETTINGS']
-with open(settings) as fh:
-    data = json.load(fh, object_pairs_hook=collections.OrderedDict)
-hooks = data.get('hooks', {})
-for event in list(hooks):
-    hooks[event] = [e for e in hooks[event] if '/bin/notify.sh' not in json.dumps(e)]
-    if not hooks[event]:
-        del hooks[event]
-if not hooks:
-    data.pop('hooks', None)
-with open(settings, 'w') as fh:
-    json.dump(data, fh, indent=2, ensure_ascii=False)
-    fh.write('\n')
-print("claude-notify hooks removed")
-PY
+    python3 "$ROOT/bin/settings-hooks.py" remove "$SETTINGS"
+    echo "claude-notify hooks removed"
 else
     echo "no settings at $SETTINGS"
 fi
