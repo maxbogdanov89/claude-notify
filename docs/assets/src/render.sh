@@ -17,6 +17,8 @@ shot() {   # shot <source> <width> <height> <target>
 }
 
 shot "$SRC/icon.svg"       512  512 "$ROOT/.claude-plugin/icon.png"
-shot "$SRC/icon-128.html"  128  128 "$ROOT/extension/icon128.png"
+# Chrome cannot screenshot a 128 px window whole, so the extension icon is the 512 px one shrunk.
+python3 "$SRC/png-shrink.py" "$ROOT/.claude-plugin/icon.png" 4 "$ROOT/extension/icon128.png"
+echo "wrote $ROOT/extension/icon128.png"
 shot "$SRC/hero.html"     1280  560 "$ROOT/docs/assets/hero.png"
 shot "$SRC/social.html"   1280  640 "$ROOT/docs/assets/social-preview.png"

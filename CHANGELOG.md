@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The extension icon showed only its top half: it was a headless-Chrome screenshot of a
+  window smaller than Chrome allows. It is now the 512 px icon shrunk to 128 px
+  (`docs/assets/src/png-shrink.py`).
+
 ## [1.2.0] - 2026-12-01
 
 Hardening from an independent review of 1.1.0.

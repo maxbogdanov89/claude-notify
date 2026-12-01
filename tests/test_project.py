@@ -1,5 +1,6 @@
 """Repository-level invariants: versions agree, manifests are sound, scripts are runnable."""
 
+import importlib.util
 import json
 import os
 import re
@@ -87,6 +88,20 @@ class Scripts(unittest.TestCase):
         allowed = {"argparse", "base64", "collections", "hashlib", "hmac", "json", "os",
                    "signal", "socket", "struct", "sys", "threading", "time", "urllib"}
         self.assertLessEqual(set(imports), allowed)
+
+
+class Icons(unittest.TestCase):
+    def test_the_extension_icon_is_drawn_to_the_bottom(self):
+        # 1.0–1.2.0 shipped an icon whose lower half was blank: a headless screenshot of a
+        # window too small for Chrome. The bottom edge of the rounded square must be opaque.
+        spec = importlib.util.spec_from_file_location(
+            "png_shrink", os.path.join(ROOT, "docs", "assets", "src", "png-shrink.py"))
+        png = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(png)
+        width, height, rows = png.read_rgba(os.path.join(ROOT, "extension", "icon128.png"))
+        self.assertEqual((width, height), (128, 128))
+        alpha = [rows[y][(width // 2) * 4 + 3] for y in (4, height // 2, height - 5)]
+        self.assertEqual(alpha, [255, 255, 255])
 
 
 if __name__ == "__main__":
