@@ -308,12 +308,12 @@ class Server:
         self.pending = collections.OrderedDict()
         self.pending_lock = threading.Lock()
 
-    def serve(self, srv):
-        while True:
+    def serve(self, srv, stopping):
+        while not stopping.is_set():
             try:
                 sock, addr = srv.accept()
             except socket.timeout:
-                continue   # a wake-up for a pending SIGTERM; see main()
+                continue   # wakes up every second to look at `stopping`; see main()
             except OSError as exc:
                 # EMFILE and friends: wait for connections to drain instead of dying.
                 log("accept failed: %s" % exc)
@@ -531,8 +531,17 @@ def main(argv=None):
     token = config.get("TOKEN", "")
 
     # Before anything else: a SIGTERM that arrived before the handler existed would kill the
-    # process without the cleanup below.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # process without the cleanup below. The handler only sets a flag. Raising SystemExit
+    # from it is not reliable: Python runs a handler wherever the main thread happens to be,
+    # and an exception raised inside a weakref or GC callback is printed and dropped, so
+    # the server went on running.
+    stopping = threading.Event()
+
+    def stop(*_):
+        stopping.set()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -542,9 +551,8 @@ def main(argv=None):
         log("cannot listen on %s:%d: %s" % (args.host, port, exc))
         sys.exit(1)
     srv.listen(16)
-    # Python runs a signal handler only in the main thread, once it is between bytecodes. The
-    # kernel may deliver SIGTERM to another thread and leave accept() asleep, so the accept
-    # loop wakes up every second to let a pending handler run.
+    # The accept loop wakes up every second to look at the flag. The kernel may also deliver
+    # SIGTERM to another thread and leave accept() asleep; the timeout covers that too.
     srv.settimeout(1)
     log("claude-notify %s listening on %s:%d (%s)" % (
         __version__, args.host, port,
@@ -557,8 +565,7 @@ def main(argv=None):
             with open(args.pid_file, "w") as fh:
                 fh.write("%d\n" % os.getpid())
         threading.Thread(target=pinger, daemon=True).start()
-        Server(token).serve(srv)
-    except (KeyboardInterrupt, SystemExit):
+        Server(token).serve(srv, stopping)
         log("bye")
     finally:
         if args.pid_file:

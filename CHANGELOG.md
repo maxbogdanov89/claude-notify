@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The server could ignore SIGTERM and keep running: its handler raised `SystemExit`, and
+  when the signal landed inside a weakref or garbage-collection callback Python printed the
+  exception and dropped it. The handler now only sets a flag that the accept loop checks
+  every second; Ctrl-C works the same way.
+
 ## [1.2.1] - 2026-12-01
 
 ### Fixed
