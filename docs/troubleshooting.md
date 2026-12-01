@@ -18,7 +18,7 @@ curl http://127.0.0.1:22323/health
 ```
 
 ```json
-{"clients": 1, "host": "my-dev-box", "pid": 12345, "version": "1.2.0", "auth": true}
+{"clients": 1, "host": "my-dev-box", "pid": 12345, "version": "1.2.1", "auth": true}
 ```
 
 - **Connection refused** — the forward is down. Check whatever holds it:

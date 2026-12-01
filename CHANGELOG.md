@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-01
+
 ### Fixed
 - The extension icon showed only its top half: it was a headless-Chrome screenshot of a
   window smaller than Chrome allows. It is now the 512 px icon shrunk to 128 px
@@ -137,7 +139,8 @@ Hardening from an independent review of 1.1.0.
   both machines, including a port forward that survives reboots (launchd, systemd, scheduled
   task).
 
-[Unreleased]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/maxbogdanov89/claude-notify/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/maxbogdanov89/claude-notify/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/maxbogdanov89/claude-notify/releases/tag/v1.0.0

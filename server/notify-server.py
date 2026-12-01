@@ -56,7 +56,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 PING_SECONDS = 20

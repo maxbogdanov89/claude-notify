@@ -1,6 +1,6 @@
 {
   "name": "remote-notify",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Desktop notifications for Claude Code running on a remote host: hooks that hand each finished turn and permission prompt to claude-notify's server, which a browser extension on your laptop turns into a desktop notification.",
   "author": {
     "name": "Maksym Bohdanov",

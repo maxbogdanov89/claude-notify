@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "claude-notify",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Desktop notifications when Claude Code finishes a turn on a remote host.",
   "homepage_url": "https://github.com/maxbogdanov89/claude-notify",
   "minimum_chrome_version": "116",
