@@ -49,6 +49,16 @@ function Invoke-Step([scriptblock] $Block, [string] $Description) {
     if ($DryRun) { Write-Detail "[dry-run] $Description"; return }
     & $Block
 }
+# Windows PowerShell 5.1 turns each stderr line of a redirected native program into an error
+# record, and under 'Stop' the first one - an ssh warning about a new host key, say - ends the
+# script. Native tools run under 'Continue' and are judged by their exit code instead.
+function Invoke-Native([string] $What, [scriptblock] $Block) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $out = & $Block } finally { $ErrorActionPreference = $saved }
+    if ($LASTEXITCODE -ne 0) { Exit-WithError "$What failed (exit code $LASTEXITCODE)" }
+    return $out
+}
 
 foreach ($tool in 'ssh', 'scp') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
@@ -65,7 +75,9 @@ if ($DryRun) { Write-Detail 'DRY RUN - nothing will be changed' }
 # -- 1. reachability ---------------------------------------------------------
 Write-Step "1/5  checking that '$DevHost' is reachable"
 if (-not $DryRun) {
+    $ErrorActionPreference = 'Continue'
     & ssh -o BatchMode=yes -o ConnectTimeout=10 $DevHost 'true' 2>$null
+    $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE -ne 0) {
         Write-Host ''
         Write-Host "'ssh $DevHost true' did not succeed." -ForegroundColor Red
@@ -87,12 +99,22 @@ Invoke-Step {
     # Stage a copy without local-only files, then push it in one go.
     $stage = Join-Path $env:TEMP ('claude-notify-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    Copy-Item -Path (Join-Path $Root '*') -Destination $stage -Recurse -Force `
-        -Exclude @('.git', 'config.env', 'config.local.json')
-    & ssh $DevHost "mkdir -p $RemoteDir"
-    & scp -qr "$stage\*" "${DevHost}:$RemoteDir/"
-    Remove-Item -Recurse -Force $stage
-    & ssh $DevHost "chmod +x $RemoteDir/*.sh $RemoteDir/bin/*.sh $RemoteDir/tunnel/*.sh $RemoteDir/server/*.py"
+    Copy-Item -Path (Join-Path $Root '*') -Destination $stage -Recurse -Force
+    # Removed after the copy rather than with -Exclude, which only looks at top-level names:
+    # extension\config.local.json holds this laptop's token and must not travel.
+    foreach ($local in '.git', '.github', 'tests', 'docs', 'config.env',
+                       'extension\config.local.json') {
+        Remove-Item -Recurse -Force (Join-Path $stage $local) -ErrorAction SilentlyContinue
+    }
+    try {
+        Invoke-Native 'creating the remote folder' { & ssh $DevHost "mkdir -p $RemoteDir" }
+        Invoke-Native 'copying with scp' { & scp -qr "$stage\*" "${DevHost}:$RemoteDir/" }
+    } finally {
+        Remove-Item -Recurse -Force $stage
+    }
+    Invoke-Native 'chmod on the dev host' {
+        & ssh $DevHost "chmod +x $RemoteDir/*.sh $RemoteDir/bin/*.sh $RemoteDir/bin/*.py $RemoteDir/tunnel/*.sh $RemoteDir/server/*.py"
+    }
 } "would stage the project and scp it to ${DevHost}:$RemoteDir"
 Write-Detail 'copied'
 
@@ -102,11 +124,12 @@ $installArgs = "--port $LocalPort"
 if ($Plugin) { $installArgs += ' --no-hooks' }
 $Token = ''
 Invoke-Step {
-    & ssh $DevHost "$RemoteDir/install.sh $installArgs" | Out-Null
-    if ($LASTEXITCODE -ne 0) { Exit-WithError "install.sh failed on $DevHost - run it there by hand to see why" }
+    Invoke-Native "install.sh on $DevHost" { & ssh $DevHost "$RemoteDir/install.sh $installArgs" } | Out-Null
 } "would run $RemoteDir/install.sh $installArgs"
 if (-not $DryRun) {
-    $Token = (& ssh $DevHost "$RemoteDir/bin/serverctl.sh token" 2>$null | Select-Object -First 1)
+    $Token = Invoke-Native 'reading the access token' {
+        & ssh $DevHost "$RemoteDir/bin/serverctl.sh token" 2>$null
+    } | Select-Object -First 1
     if (-not $Token) { Exit-WithError 'could not read the access token from the dev host' }
     $Token = $Token.Trim()
 }
@@ -116,12 +139,17 @@ else         { Write-Detail "hooks registered, server listening on the dev host'
 # -- 4. port forward as a scheduled task -------------------------------------
 Write-Step '4/5  registering the port forward to start at logon'
 $sshExe = (Get-Command ssh).Source
-$sshArgs = "-N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 " +
-           "-L ${LocalPort}:127.0.0.1:${LocalPort} $DevHost"
+$sshArgs = "-N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 " +
+           "-o ServerAliveCountMax=3 -L ${LocalPort}:127.0.0.1:${LocalPort} $DevHost"
+# Task Scheduler restarts a task only when it fails to start, not when ssh exits later (dev
+# host rebooted, laptop changed network), and ssh run directly gets a console window. A hidden
+# PowerShell loop fixes both: no window, and the forward comes back 15 seconds after it drops.
+$loop = "while (`$true) { & '$sshExe' $sshArgs; Start-Sleep -Seconds 15 }"
 Invoke-Step {
-    $action  = New-ScheduledTaskAction -Execute $sshExe -Argument $sshArgs
+    $action  = New-ScheduledTaskAction -Execute 'powershell.exe' `
+                   -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"$loop`""
     $trigger = New-ScheduledTaskTrigger -AtLogOn
-    # Restart if the forward drops (dev host rebooted, laptop changed network).
+    # Covers the loop itself dying, e.g. PowerShell killed by hand.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
                     -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
                     -ExecutionTimeLimit ([TimeSpan]::Zero) -Hidden

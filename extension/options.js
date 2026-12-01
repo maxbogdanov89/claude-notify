@@ -1,19 +1,30 @@
-import { getSettings, socketUrl, CLOSE_BAD_TOKEN, DEFAULT_PORT } from './settings.js';
+import {
+  getSettings, saveSettings, clearOverrides, socketUrl, CLOSE_BAD_TOKEN, DEFAULT_PORT
+} from './settings.js';
 
 const portInput = document.getElementById('port');
 const tokenInput = document.getElementById('token');
+const portSource = document.getElementById('port-source');
 const tokenSource = document.getElementById('token-source');
 const stateEl = document.getElementById('state');
 const hintEl = document.getElementById('hint');
 const probeEl = document.getElementById('probe');
 
+const SOURCES = {
+  options: 'set on this page — overrides setup',
+  setup: 'from config.local.json, written by setup',
+  'options (1.0)': 'set on this page by version 1.0',
+  default: 'the default'
+};
+
 async function load() {
   const settings = await getSettings();
   portInput.value = settings.port;
   tokenInput.value = settings.token;
-  tokenSource.textContent = settings.fromFile
-    ? 'from config.local.json, written by setup'
-    : (settings.token ? 'saved here' : 'none — the server will refuse the connection if it has one');
+  portSource.textContent = SOURCES[settings.portSource];
+  tokenSource.textContent = settings.token
+    ? SOURCES[settings.tokenSource]
+    : 'none — the server will refuse the connection if it has one';
   probe(settings);
 }
 
@@ -81,11 +92,16 @@ document.getElementById('save').addEventListener('click', () => {
   const port = parseInt(portInput.value, 10);
   if (!port || port < 1 || port > 65535) { hintEl.textContent = 'Not a valid port.'; return; }
   const token = tokenInput.value.trim();
-  chrome.storage.sync.set({ port }, () => {
-    chrome.storage.local.set({ token }, () => {
-      setTimeout(refresh, 400);
-      load();
-    });
+  saveSettings({ port, token }).then(() => {
+    setTimeout(refresh, 400);
+    load();
+  });
+});
+
+document.getElementById('reset').addEventListener('click', () => {
+  clearOverrides().then(() => {
+    setTimeout(refresh, 400);
+    load();
   });
 });
 

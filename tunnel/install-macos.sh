@@ -67,7 +67,7 @@ mkdir -p "$HOME/Library/LaunchAgents"
     echo '    <key>KeepAlive</key><true/>'
     # Without this, a forward that fails fast (dev host down) respawns in a hot loop.
     echo '    <key>ThrottleInterval</key><integer>15</integer>'
-    echo "    <key>StandardErrorPath</key><string>/tmp/$LABEL.err</string>"
+    echo "    <key>StandardErrorPath</key><string>$HOME/Library/Logs/$LABEL.err</string>"
     echo '</dict>'
     echo '</plist>'
 } > "$PLIST"
@@ -84,10 +84,10 @@ if nc -z 127.0.0.1 "$PORT" 2>/dev/null; then
     echo "Forward is up: 127.0.0.1:$PORT answers. Reload the extension if it was already loaded."
 else
     echo "Forward is not answering yet on 127.0.0.1:$PORT — wait a few seconds, then:"
-    echo "  tail /tmp/$LABEL.err"
+    echo "  tail $HOME/Library/Logs/$LABEL.err"
 fi
 echo
 echo "Manage it with:"
 echo "  launchctl unload $PLIST      # stop"
 echo "  launchctl load -w $PLIST     # start"
-echo "  tail -f /tmp/$LABEL.err      # why it is failing"
+echo "  tail -f $HOME/Library/Logs/$LABEL.err      # why it is failing"

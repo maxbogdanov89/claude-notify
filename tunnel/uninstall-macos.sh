@@ -4,5 +4,5 @@ set -euo pipefail
 LABEL="com.claude-notify.tunnel"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 launchctl unload "$PLIST" 2>/dev/null || true
-rm -f "$PLIST" "/tmp/$LABEL.err"
+rm -f "$PLIST" "$HOME/Library/Logs/$LABEL.err"
 echo "removed $PLIST"

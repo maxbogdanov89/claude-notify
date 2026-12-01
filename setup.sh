@@ -31,7 +31,15 @@ HOOKS_FLAG=""
 
 die() { echo "error: $*" >&2; exit 1; }
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-run() { if [ "$DRY" -eq 1 ]; then printf '  [dry-run] %s\n' "$*"; else eval "$*"; fi; }
+# Every step depends on the one before it, so the first failure stops the setup — with the
+# command that failed, and whatever it printed on stderr left visible above.
+run() {
+    if [ "$DRY" -eq 1 ]; then
+        printf '  [dry-run] %s\n' "$*"
+    else
+        eval "$*" || die "this step failed: $*"
+    fi
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -94,8 +102,9 @@ say "2/4  installing on the dev host"
 run "ssh '$HOST' 'mkdir -p $REMOTE_DIR'"
 # tar over ssh: no rsync dependency, and config.env stays local to each machine.
 run "tar -C '$ROOT' -cf - --exclude config.env --exclude config.local.json --exclude .git --exclude ./tests --exclude ./docs --exclude ./.github . | ssh '$HOST' 'tar -C $REMOTE_DIR -xf -'"
-run "ssh '$HOST' 'chmod +x $REMOTE_DIR/*.sh $REMOTE_DIR/bin/*.sh $REMOTE_DIR/tunnel/*.sh $REMOTE_DIR/server/*.py'"
+run "ssh '$HOST' 'chmod +x $REMOTE_DIR/*.sh $REMOTE_DIR/bin/*.sh $REMOTE_DIR/bin/*.py $REMOTE_DIR/tunnel/*.sh $REMOTE_DIR/server/*.py'"
 # install.sh creates the config with a fresh token, registers the hooks, (re)starts the server.
+# Its stdout is the by-hand walkthrough this script does for you; its errors stay visible.
 run "ssh '$HOST' '$REMOTE_DIR/install.sh --port $PORT $HOOKS_FLAG' >/dev/null"
 if [ "$DRY" -eq 0 ]; then
     REMOTE_ABS="$(ssh "$HOST" "cd $REMOTE_DIR && pwd" 2>/dev/null || echo "$REMOTE_DIR")"
@@ -151,7 +160,7 @@ if [ "$DRY" -eq 0 ]; then
         echo "  NO answer on 127.0.0.1:$PORT after 10s."
         echo "  The rest is installed; only the forward is missing. Check it with:"
         case "$(uname -s)" in
-            Darwin) echo "     tail /tmp/com.claude-notify.tunnel.err" ;;
+            Darwin) echo "     tail ~/Library/Logs/com.claude-notify.tunnel.err" ;;
             Linux)  echo "     systemctl --user status claude-notify-tunnel.service" ;;
         esac
         echo "  or run it in the foreground to see the error:"

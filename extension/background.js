@@ -5,13 +5,16 @@
 // becomes a desktop notification.
 //
 // MV3 service workers are killed after ~30s idle, which would normally make a long-lived
-// socket impossible. WebSocket activity resets that timer, so the server's 20s ping keeps
-// this worker alive. The alarm below is the belt-and-braces path: if the worker was killed
+// socket impossible. Since Chrome 116, sending or receiving a WebSocket message resets that
+// timer — but the server's pings do not count, the browser answers them below the worker. So
+// the worker sends a tiny text message every 20s itself, Chrome's documented pattern, and
+// the server ignores it. The alarm is the belt-and-braces path: if the worker was killed
 // anyway (browser restart, crash, suspended machine), the alarm wakes it and reconnects.
 
 import { getSettings, socketUrl, CLOSE_BAD_TOKEN } from './settings.js';
 
 const KEEPALIVE_MINUTES = 0.5;
+const KEEPALIVE_MS = 20000;
 const BACKOFF_MIN_MS = 1000;
 const BACKOFF_MAX_MS = 30000;
 
@@ -21,6 +24,7 @@ let backoff = BACKOFF_MIN_MS;
 let lastError = '';
 let lastConnected = 0;
 let serverVersion = '';
+let keepaliveTimer = null;
 
 const log = (...args) => console.log('[claude-notify]', ...args);
 
@@ -96,6 +100,10 @@ async function connect() {
     if (socket !== ws) { try { ws.close(); } catch (err) { /* ignore */ } return; }
     lastConnected = Date.now();
     log('connected');
+    clearInterval(keepaliveTimer);
+    keepaliveTimer = setInterval(() => {
+      if (socket === ws && ws.readyState === WebSocket.OPEN) ws.send('{"event":"keepalive"}');
+    }, KEEPALIVE_MS);
   };
 
   ws.onmessage = (event) => {
@@ -110,6 +118,7 @@ async function connect() {
     // The server greets every accepted connection; that is a liveness signal, not a
     // notification. Only now is the connection known to be authorised, so only now does
     // the backoff reset.
+    if (message.event === 'keepalive') return;
     if (message.event === 'hello') {
       backoff = BACKOFF_MIN_MS;
       lastError = '';
@@ -175,7 +184,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'keepalive') connect();
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.port || changes.token) {
+  if (changes.port || changes.token) {   // local overrides, or the 1.0 port being cleared
     dropSocket();
     backoff = BACKOFF_MIN_MS;
     connect();
