@@ -1,6 +1,7 @@
 # claude-notify
 
 [![CI](https://github.com/maxbogdanov89/claude-notify/actions/workflows/ci.yml/badge.svg)](https://github.com/maxbogdanov89/claude-notify/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/maxbogdanov89/claude-notify/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/maxbogdanov89/claude-notify/security/code-scanning)
 [![Release](https://img.shields.io/github/v/release/maxbogdanov89/claude-notify)](https://github.com/maxbogdanov89/claude-notify/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -36,7 +37,23 @@ flowchart LR
 ```
 
 Nothing connects *to* your laptop. It reaches out over the SSH access you already have, and
-the server listens on loopback only.
+the server listens on loopback only. Because the terminal is not involved at all, it works the
+same in a JetBrains IDE terminal (where it is used daily), VS Code or Cursor over Remote-SSH,
+tmux, or a plain `ssh` session.
+
+### Why not a push service?
+
+| | Reaches you from a remote host | Where the message travels | What you need |
+|---|---|---|---|
+| ntfy, Pushover, a Telegram bot | yes | through a third-party server on the internet (or one you host) | an account or topic, an app, outbound internet from the dev host |
+| `terminal-notifier`, `osascript`, `notify-send` | no — they notify the machine they run on | — | — |
+| OSC 9 / OSC 777 / the bell | only if every terminal layer passes it on | inside the terminal stream | a terminal that supports it |
+| **claude-notify** | yes | only inside the SSH connection you already have | a browser extension |
+
+Your prompts and project names never leave the SSH channel: no third-party service, no
+account, no phone, and the dev host needs no internet access. The trade-off is that it
+reaches you only at your laptop — if you want alerts on your phone while you are away, a push
+service is the right tool.
 
 ## Features
 
@@ -54,6 +71,15 @@ the server listens on loopback only.
   everything else — see [SECURITY.md](SECURITY.md).
 - **No dependencies.** Bash and the Python 3 standard library on the dev host; a browser on
   the laptop.
+
+## Requirements
+
+- **Dev host** (where Claude Code runs): Linux or macOS with bash 3.2+ and Python 3.9+ —
+  standard library only, nothing to `pip install`. Both versions are the minimum CI tests on.
+- **Laptop**: a Chromium-based browser, version 116+ (Chrome, Edge, Brave, Arc, Vivaldi), on
+  macOS, Linux or Windows 10 1809+, and an OpenSSH client — built into all three.
+- **SSH** from the laptop to the dev host with key authentication: the port forward runs
+  unattended, so it cannot answer a password prompt.
 
 ## Quick start
 
@@ -87,6 +113,19 @@ ssh my-dev-box ~/claude-notify/selftest.sh
 Add `--dry-run` (`-DryRun`) to see the plan first. Other options: `--remote-dir`, `--port`,
 `--plugin`.
 
+### What the extension can do
+
+It asks for `notifications`, `alarms` and `storage` — no host permissions, no content
+scripts. It cannot read or change any web page, and the only address it ever connects to is
+`127.0.0.1` on the forwarded port. It is about 500 lines of plain JavaScript and
+HTML in [`extension/`](extension), with no build step and no dependencies, so you can read
+all of it before loading it.
+
+It is not in the Chrome Web Store. `setup.sh` hands over the port and token by writing
+`extension/config.local.json` next to the extension, which works only for an unpacked one; a
+store install would need the token pasted by hand, and its updates would arrive from a build
+you did not read.
+
 ### As a Claude Code plugin
 
 If you prefer Claude Code's plugin manager to own the hooks, install them as a plugin on the
@@ -108,6 +147,18 @@ Then run the laptop side with `./setup.sh my-dev-box --plugin` (`.\setup.ps1 my-
 On the dev host: `git clone … ~/claude-notify && ~/claude-notify/install.sh`. It writes the
 config, registers the hooks and starts the server, then prints the laptop-side steps: the
 port forward, the extension, and the token to paste into the extension's options page.
+
+## Known limitations
+
+- **Chromium-based browsers only.** No Firefox or Safari.
+- **Desktop only.** Nothing reaches your phone (see [Why not a push service?](#why-not-a-push-service)).
+- **The browser has to be running, and the laptop online with the forward up.** A
+  notification sent while no browser is connected is dropped, not queued.
+- **One dev host per browser at a time.** The extension connects to a single port.
+- **Manual updates.** `git pull` in the clone, re-run `setup.sh`, and press reload in
+  `chrome://extensions`.
+- **No Windows dev hosts.** The hooks and scripts need bash; Windows is supported as the
+  laptop.
 
 ## Configuration
 
@@ -143,6 +194,7 @@ already taken is reported when the server starts.
 
 Nothing arrives? [docs/troubleshooting.md](docs/troubleshooting.md) walks through it.
 How the pieces fit and why they are built this way: [docs/how-it-works.md](docs/how-it-works.md).
+What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 
 ## Uninstall
 
