@@ -66,7 +66,9 @@ cn_config_set() {
     python3 - "$CONFIG" "$1" "$2" <<'PY'
 import os, re, sys, tempfile
 
+# A config symlinked from a dotfiles repo stays a symlink: the target is what gets rewritten.
 path, key, value = sys.argv[1:4]
+path = os.path.realpath(path)
 line = '%s="%s"\n' % (key, value)
 try:
     with open(path) as fh:

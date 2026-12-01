@@ -11,7 +11,9 @@
 // the server ignores it. The alarm is the belt-and-braces path: if the worker was killed
 // anyway (browser restart, crash, suspended machine), the alarm wakes it and reconnects.
 
-import { getSettings, socketUrl, CLOSE_BAD_TOKEN } from './settings.js';
+import {
+  getSettings, fileSettings, migrateStoredSettings, socketUrl, CLOSE_BAD_TOKEN
+} from './settings.js';
 
 const KEEPALIVE_MINUTES = 0.5;
 const KEEPALIVE_MS = 20000;
@@ -27,6 +29,9 @@ let serverVersion = '';
 let keepaliveTimer = null;
 
 const log = (...args) => console.log('[claude-notify]', ...args);
+
+// Settings from older versions are put right before the first connection reads them.
+const ready = migrateStoredSettings().catch((err) => log('settings migration failed:', err));
 
 function show(message) {
   const title = message.title || 'Claude Code';
@@ -73,6 +78,7 @@ async function connect() {
   connecting = true;
   let settings;
   try {
+    await ready;
     settings = await getSettings();
   } finally {
     connecting = false;
@@ -135,6 +141,14 @@ async function connect() {
     lastError = event.code === CLOSE_BAD_TOKEN
       ? 'the server rejected the token — copy it again from the dev host (bin/serverctl.sh token)'
       : `closed (code ${event.code})`;
+    if (event.code === CLOSE_BAD_TOKEN && settings.tokenSource === 'options') {
+      fileSettings().then((file) => {
+        if (file.token && file.token !== settings.token) {
+          lastError = 'the server rejected the token saved on the options page; setup wrote '
+            + 'a different one — press "Use the values from setup"';
+        }
+      });
+    }
     socket = null;
     scheduleReconnect();
   };

@@ -222,20 +222,40 @@ class Robustness(unittest.TestCase):
                 stuck.close()
                 good.close()
 
-    def test_idle_connections_cannot_lock_out_real_requests_for_good(self):
+    def test_idle_connections_cannot_lock_anyone_out(self):
         module = load_server_module()
         with ServerProcess(TOKEN) as server:
             idle = [socket.create_connection(("127.0.0.1", server.port))
-                    for _ in range(module.MAX_PENDING)]
+                    for _ in range(module.MAX_PENDING * 2)]
             try:
                 time.sleep(0.3)
-                with self.assertRaises((urllib.error.URLError, ConnectionError, OSError)):
-                    server.health()
+                # Each new connection pushes out the oldest idle one, so the real request
+                # still gets its answer while every idle socket is held open.
+                self.assertEqual(server.notify({"body": "through"}, TOKEN)[0], 200)
+                self.assertEqual(server.health()["clients"], 0)
             finally:
                 for sock in idle:
                     sock.close()
-            time.sleep(0.3)
-            self.assertEqual(server.health()["clients"], 0)
+
+    def test_a_body_that_never_ends_is_cut_off(self):
+        module = load_server_module()
+        with ServerProcess(TOKEN) as server:
+            with socket.create_connection(("127.0.0.1", server.port)) as sock:
+                sock.settimeout(0.5)
+                head = ("POST /notify HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                        "Authorization: Bearer %s\r\nContent-Length: 1000\r\n\r\n" % TOKEN)
+                sock.sendall(head.encode())
+                started = time.time()
+                reply = b""
+                while not reply and time.time() - started < module.REQUEST_SECONDS + 5:
+                    try:
+                        sock.sendall(b"x")      # one byte at a time, never the whole body
+                        reply = sock.recv(100)
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        break
+        self.assertIn(b" 408 ", reply)
 
     def test_a_request_head_that_never_ends_is_cut_off(self):
         module = load_server_module()
@@ -245,7 +265,7 @@ class Robustness(unittest.TestCase):
                 started = time.time()
                 sock.sendall(b"GET /health HTTP/1.1\r\n")
                 closed = False
-                while not closed and time.time() - started < module.HEADER_SECONDS + 5:
+                while not closed and time.time() - started < module.REQUEST_SECONDS + 5:
                     try:
                         sock.sendall(b"X")       # one byte at a time, never the blank line
                         closed = sock.recv(1) == b""
@@ -255,7 +275,7 @@ class Robustness(unittest.TestCase):
                         closed = True
                 elapsed = time.time() - started
         self.assertTrue(closed)
-        self.assertGreaterEqual(elapsed, module.HEADER_SECONDS - 1)
+        self.assertGreaterEqual(elapsed, module.REQUEST_SECONDS - 1)
 
     def test_pings_are_control_frames(self):
         """A text frame would reach the extension as a notification; a ping never does."""
@@ -263,6 +283,8 @@ class Robustness(unittest.TestCase):
         sent = []
 
         class Recorder:
+            last_seen = time.monotonic()
+
             def send(self, data):
                 sent.append(data)
 
@@ -274,11 +296,47 @@ class Robustness(unittest.TestCase):
                 raise StopIteration
 
         module.clients.append(Recorder())
-        with mock.patch.object(module, "time", types.SimpleNamespace(sleep=fake_sleep)):
+        with mock.patch.object(module, "time", types.SimpleNamespace(
+                sleep=fake_sleep, monotonic=time.monotonic)):
             with self.assertRaises(StopIteration):
                 module.pinger()
         self.assertEqual(sent, [module.ws_frame(b"", 0x9)])
         self.assertEqual(calls[0], module.PING_SECONDS)
+
+    def test_a_silent_browser_is_dropped_by_the_pinger(self):
+        """Through an SSH forward a sleeping laptop's socket still accepts bytes (sshd
+        does), so silence, not a failed send, is what marks it gone."""
+        module = load_server_module()
+        sent, closed = [], []
+
+        class Browser:
+            addr = ("127.0.0.1", 1)
+
+            def __init__(self, silent_for):
+                self.last_seen = time.monotonic() - silent_for
+
+            def send(self, data):
+                sent.append(self)
+
+            def close(self):
+                closed.append(self)
+
+        alive, gone = Browser(5), Browser(module.STALE_SECONDS + 1)
+        module.clients[:] = [alive, gone]
+        calls = []
+
+        def fake_sleep(seconds):
+            calls.append(seconds)
+            if len(calls) > 1:
+                raise StopIteration
+
+        with mock.patch.object(module, "time",
+                               types.SimpleNamespace(sleep=fake_sleep,
+                                                     monotonic=time.monotonic,
+                                                     strftime=time.strftime)):
+            with self.assertRaises(StopIteration):
+                module.pinger()
+        self.assertEqual((sent, closed, module.clients), ([alive], [gone], [alive]))
 
     def test_keepalive_text_from_the_browser_is_ignored(self):
         with ServerProcess(TOKEN) as server:

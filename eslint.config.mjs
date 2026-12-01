@@ -7,7 +7,8 @@ export default [
       sourceType: 'module',
       globals: {
         chrome: 'readonly', console: 'readonly', document: 'readonly', fetch: 'readonly',
-        setInterval: 'readonly', setTimeout: 'readonly', WebSocket: 'readonly'
+        clearInterval: 'readonly', setInterval: 'readonly', setTimeout: 'readonly',
+        WebSocket: 'readonly'
       }
     },
     rules: {

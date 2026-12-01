@@ -151,6 +151,7 @@ How the pieces fit and why they are built this way: [docs/how-it-works.md](docs/
 tunnel/uninstall-macos.sh          # Mac:     removes the launchd agent
 tunnel/uninstall-linux.sh          # Linux:   removes the systemd unit
 # Windows: Unregister-ScheduledTask -TaskName claude-notify-tunnel -Confirm:$false
+#          Remove-Item -Recurse $env:LOCALAPPDATA\claude-notify
 ```
 
 Then remove the extension in `chrome://extensions`. Plugin users: `/plugin uninstall

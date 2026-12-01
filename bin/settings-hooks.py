@@ -50,7 +50,9 @@ def without_ours(groups):
 
 def write(path, data):
     """Through a temporary file and a rename: a crash never leaves the user's settings
-    truncated, and the file keeps its mode."""
+    truncated, and the file keeps its mode. A settings.json symlinked from a dotfiles repo
+    stays a symlink: the rename happens next to its target."""
+    path = os.path.realpath(path)
     mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o600
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings.json.")
     with os.fdopen(fd, "w") as fh:

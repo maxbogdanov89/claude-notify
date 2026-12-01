@@ -5,6 +5,7 @@ VERSION := $(shell python3 -c "import json; print(json.load(open('extension/mani
 
 test:
 	cd tests && python3 -m unittest -v
+	node --test tests/js/*.test.mjs
 
 lint:
 	shellcheck -x -S warning *.sh bin/*.sh tunnel/*.sh docs/assets/src/*.sh

@@ -24,7 +24,8 @@ curl http://127.0.0.1:22323/health
 - **Connection refused** — the forward is down. Check whatever holds it:
   - macOS: `tail ~/Library/Logs/com.claude-notify.tunnel.err`
   - Linux: `systemctl --user status claude-notify-tunnel.service`
-  - Windows: Task Scheduler → `claude-notify-tunnel`
+  - Windows: `Get-Content $env:LOCALAPPDATA\claude-notify\tunnel.log -Tail 20` (what ssh
+    said each time it exited); the task itself is `claude-notify-tunnel` in Task Scheduler
   - or run it in the foreground to see ssh's own error:
     `ssh -N -L 22323:127.0.0.1:22323 my-dev-box`
 - **`host` is your laptop's name** — a stray notify server is running *on the laptop* and

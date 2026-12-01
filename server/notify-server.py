@@ -24,22 +24,26 @@ Who may talk to it:
 
   * No DNS-rebinding page: the Host header must name the loopback interface.
 
-The server pings every WebSocket every PING_SECONDS, so a browser that vanished without a
-close (laptop asleep, forward dropped) is noticed and forgotten. It does not keep the
+The server pings every WebSocket every PING_SECONDS and forgets a browser it has heard
+nothing from — no pong, no keepalive — for STALE_SECONDS. Through an SSH forward the TCP
+peer is the local sshd, which keeps accepting bytes for a laptop that went to sleep, so a
+failed send alone would take minutes to notice. The pings do not keep the
 extension alive: pings are answered inside the browser's network stack and never reach the
 service worker. The extension does that itself by sending a small text message every 20s,
 which the server reads and ignores.
 
-Robustness against a misbehaving local client: at most MAX_PENDING connections may be in the
-handshake at once, request headers must arrive within HEADER_SECONDS, frames and bodies are
-capped at MAX_MESSAGE, and a browser that stops reading is dropped after SEND_TIMEOUT instead
-of stalling delivery to everyone else.
+Robustness against a misbehaving local client: a request head and a request body must each
+arrive within REQUEST_SECONDS in total; when MAX_PENDING connections are still waiting for
+theirs, the oldest one is closed to make room, so idle connections cannot lock anyone out;
+frames and bodies are capped at MAX_MESSAGE; and a browser that stops reading is dropped
+after SEND_TIMEOUT instead of stalling delivery to everyone else.
 
 Usage:  notify-server.py [--config PATH] [--port 22323] [--host 127.0.0.1] [--pid-file PATH]
 """
 
 import argparse
 import base64
+import collections
 import hashlib
 import hmac
 import json
@@ -56,10 +60,11 @@ __version__ = "1.2.0"
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 PING_SECONDS = 20
+STALE_SECONDS = 2 * PING_SECONDS + 5   # silence after which a browser is presumed gone
 MAX_MESSAGE = 64 * 1024          # request bodies and client frames; notifications are tiny
 MAX_PENDING = 32                 # connections still in the handshake / a plain HTTP request
 MAX_CLIENTS = 16                 # authorised browsers
-HEADER_SECONDS = 5               # the whole request head must arrive within this
+REQUEST_SECONDS = 5              # the whole head, and then the whole body, within this
 SEND_TIMEOUT = 5                 # a browser that does not take a frame within this is dropped
 EXTENSION_ORIGIN = "chrome-extension://"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
@@ -187,6 +192,7 @@ class Client:
         self.sock = sock
         self.addr = addr
         self.lock = threading.Lock()
+        self.last_seen = time.monotonic()   # any frame from the browser, pongs included
 
     def send(self, data: bytes):
         with self.lock:
@@ -229,7 +235,13 @@ def pinger():
         time.sleep(PING_SECONDS)
         with clients_lock:
             targets = list(clients)
+        now = time.monotonic()
         for client in targets:
+            if now - client.last_seen > STALE_SECONDS:
+                log("browser from %s silent for %ds, dropped" % (
+                    client.addr[0], now - client.last_seen))
+                drop(client)
+                continue
             try:
                 client.send(frame)
             except OSError:
@@ -241,7 +253,7 @@ def pinger():
 def read_request(sock):
     """Reads the request head. The deadline covers the whole head, not each recv(), so a
     client dripping one byte at a time cannot hold the connection open."""
-    deadline = time.monotonic() + HEADER_SECONDS
+    deadline = time.monotonic() + REQUEST_SECONDS
     buf = b""
     while b"\r\n\r\n" not in buf:
         remaining = deadline - time.monotonic()
@@ -292,7 +304,9 @@ def token_matches(expected, given):
 class Server:
     def __init__(self, token=""):
         self.token = token
-        self.pending = threading.BoundedSemaphore(MAX_PENDING)
+        # Connections still waiting for their request, oldest first.
+        self.pending = collections.OrderedDict()
+        self.pending_lock = threading.Lock()
 
     def serve(self, srv):
         while True:
@@ -303,26 +317,34 @@ class Server:
                 log("accept failed: %s" % exc)
                 time.sleep(0.5)
                 continue
-            if not self.pending.acquire(blocking=False):
-                sock.close()
-                continue
+            # Full: the oldest waiting connection makes room. Refusing the new one instead
+            # would let anyone holding MAX_PENDING idle sockets lock everybody out.
+            evicted = None
+            with self.pending_lock:
+                if len(self.pending) >= MAX_PENDING:
+                    evicted, _ = self.pending.popitem(last=False)
+                self.pending[sock] = None
+            if evicted is not None:
+                try:
+                    evicted.shutdown(socket.SHUT_RDWR)   # its handler's recv() returns now
+                except OSError:
+                    pass
             try:
                 threading.Thread(target=self.handle, args=(sock, addr), daemon=True).start()
             except RuntimeError as exc:
                 log("cannot start a thread: %s" % exc)
+                self.done_waiting(sock)
                 sock.close()
-                self.pending.release()
+
+    def done_waiting(self, sock):
+        with self.pending_lock:
+            self.pending.pop(sock, None)
 
     def handle(self, sock, addr):
-        """Owns one slot of self.pending until the request is answered or the socket has
-        become an authorised WebSocket, which then lives outside the cap."""
-        released = False
-
+        """Counts as pending until the request is answered or the socket has become an
+        authorised WebSocket, which then lives outside the cap."""
         def release():
-            nonlocal released
-            if not released:
-                released = True
-                self.pending.release()
+            self.done_waiting(sock)
 
         try:
             request_line, headers, rest = read_request(sock)
@@ -398,11 +420,22 @@ class Server:
             sock.close()
             return
         body = rest
+        deadline = time.monotonic() + REQUEST_SECONDS
         while len(body) < length:
-            chunk = sock.recv(length - len(body))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                http_reply(sock, "408 Request Timeout", b'{"error":"body too slow"}')
+                sock.close()
+                return
+            sock.settimeout(remaining)
+            try:
+                chunk = sock.recv(length - len(body))
+            except socket.timeout:
+                continue
             if not chunk:
                 break
             body += chunk
+        sock.settimeout(SEND_TIMEOUT)
         try:
             message = json.loads(body.decode("utf-8") or "{}")
             if not isinstance(message, dict):
@@ -462,6 +495,7 @@ class Server:
                 if frame is None:
                     break
                 opcode, payload = frame
+                client.last_seen = time.monotonic()
                 if opcode == 0x8:      # close: echo it, as RFC 6455 asks
                     client.send(ws_close_frame(CLOSE_NORMAL))
                     break

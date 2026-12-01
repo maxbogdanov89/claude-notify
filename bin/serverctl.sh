@@ -73,11 +73,15 @@ start() {
     fi
     [ -r "$CONFIG" ] || echo "warning: no config at $CONFIG — running without a token"
     # setsid detaches it from the caller's session, so it outlives the hook or terminal
-    # that started it.
-    local detach=()
-    command -v setsid >/dev/null 2>&1 && detach=(setsid)
-    "${detach[@]}" nohup python3 "$ROOT/server/notify-server.py" --config "$CONFIG" \
-        --pid-file "$PID_FILE" >> "$LOG_FILE" 2>&1 < /dev/null &
+    # that started it. macOS has no setsid; nohup alone is enough there. (No array for the
+    # optional prefix: an empty "${a[@]}" is an unbound-variable error in macOS's bash 3.2.)
+    if command -v setsid >/dev/null 2>&1; then
+        setsid nohup python3 "$ROOT/server/notify-server.py" --config "$CONFIG" \
+            --pid-file "$PID_FILE" >> "$LOG_FILE" 2>&1 < /dev/null &
+    else
+        nohup python3 "$ROOT/server/notify-server.py" --config "$CONFIG" \
+            --pid-file "$PID_FILE" >> "$LOG_FILE" 2>&1 < /dev/null &
+    fi
     local launched=$!
     for _ in $(seq 30); do
         sleep 0.1
@@ -147,9 +151,8 @@ case "${1:-status}" in
         ;;
     rotate-token)
         [ -r "$CONFIG" ] || { echo "no config at $CONFIG — run install.sh" >&2; exit 1; }
-        cn_config_set TOKEN "$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-        # shellcheck source=bin/config.sh
-        . "$ROOT/bin/config.sh"
+        TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+        cn_config_set TOKEN "$TOKEN"
         if uses_systemd || server_pid >/dev/null; then
             restart >/dev/null || { echo "token changed, but the restart failed" >&2; exit 1; }
         fi

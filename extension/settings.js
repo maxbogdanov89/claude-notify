@@ -63,6 +63,24 @@ export async function saveSettings({ port, token }) {
   await chrome.storage.sync.remove('port');
 }
 
+// Up to 1.1, Save stored the port and token whenever it was pressed — usually just setup's
+// own values, sitting in the form. Under 1.2's rules those copies would count as overrides
+// and shadow every later setup run (a rotated token would then be refused with 4401). So once,
+// on the first start of 1.2, a version that has config.local.json drops them and lets setup's
+// file speak; without the file the stored values are the user's only settings and are kept.
+const SETTINGS_SCHEMA = 2;
+
+export async function migrateStoredSettings() {
+  const { settingsSchema } = await chrome.storage.local.get({ settingsSchema: 0 });
+  if (settingsSchema >= SETTINGS_SCHEMA) return;
+  const file = await fileSettings();
+  if (file.port || file.token) {
+    await chrome.storage.local.remove(['port', 'token']);
+    await chrome.storage.sync.remove('port');
+  }
+  await chrome.storage.local.set({ settingsSchema: SETTINGS_SCHEMA });
+}
+
 export async function clearOverrides() {
   await chrome.storage.local.remove(['port', 'token']);
   await chrome.storage.sync.remove('port');

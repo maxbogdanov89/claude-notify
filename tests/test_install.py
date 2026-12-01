@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import ROOT
+from helpers import ROOT, free_port
 
 INSTALL = os.path.join(ROOT, "install.sh")
 UNINSTALL = os.path.join(ROOT, "uninstall.sh")
@@ -23,6 +23,9 @@ class InstallCase(unittest.TestCase):
         self.home = self.tmp.name
         self.settings = os.path.join(self.home, ".claude", "settings.json")
         self.config = os.path.join(self.home, ".config", "claude-notify", "config.env")
+        # Never the default port: uninstall.sh stops whatever claude-notify server answers
+        # on the configured one, and on a developer's machine that is their real server.
+        self.port = free_port()
         self.env = {
             "PATH": os.environ["PATH"],
             "HOME": self.home,
@@ -37,13 +40,23 @@ class InstallCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_script(self, script, *args):
+        # Without a config the scripts fall back to the default port, so anything but a fresh
+        # install gets one pointing at this test's own port.
+        if not os.path.exists(self.config) and os.path.basename(script) != "install.sh":
+            os.makedirs(os.path.dirname(self.config), exist_ok=True)
+            with open(self.config, "w") as fh:
+                fh.write('WS_PORT="%d"\n' % self.port)
+        if os.path.exists(self.config):
+            self.assertNotEqual(self.config_value("WS_PORT"), "22323",
+                                "a test would act on the real server's port")
         result = subprocess.run([script, *args], env=self.env, capture_output=True,
                                 text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
     def install(self, *args):
-        return self.run_script(INSTALL, "--no-start", *args)
+        port = () if "--port" in args else ("--port", str(self.port))
+        return self.run_script(INSTALL, "--no-start", *port, *args)
 
     def load_settings(self):
         with open(self.settings) as fh:
@@ -99,7 +112,7 @@ class Install(InstallCase):
     def test_adds_a_token_to_a_config_from_before_tokens_existed(self):
         os.makedirs(os.path.dirname(self.config))
         with open(self.config, "w") as fh:
-            fh.write('WS_PORT="22323"\nMIN_SECONDS="5"\n')
+            fh.write('WS_PORT="23999"\nMIN_SECONDS="5"\n')
         self.install()
         self.assertTrue(self.config_value("TOKEN"))
         self.assertEqual(self.config_value("MIN_SECONDS"), "5")
@@ -137,6 +150,15 @@ class Uninstall(InstallCase):
         self.install()
         self.run_script(UNINSTALL)
         self.assertNotIn("hooks", self.load_settings())
+
+    def test_help_and_unknown_options_change_nothing(self):
+        self.install()
+        before = self.load_settings()
+        for args in (["--help"], ["-h"], ["--dry-run"]):
+            result = subprocess.run([UNINSTALL, *args], env=self.env, capture_output=True,
+                                    text=True, timeout=30)
+            self.assertIn(result.returncode, (0, 2), args)
+            self.assertEqual(self.load_settings(), before, args)
 
     def test_keeps_the_config(self):
         self.install()
@@ -180,6 +202,39 @@ class OnlyOurHooks(InstallCase):
                          else "'%s/bin/notify.sh' done" % ROOT)
 
 
+class Symlinks(InstallCase):
+    """settings.json and config.env are often symlinks into a dotfiles repository."""
+
+    def link(self, path, target_name, text):
+        target = os.path.join(self.home, "dotfiles", target_name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(target, "w") as fh:
+            fh.write(text)
+        os.symlink(target, path)
+        return target
+
+    def test_settings_symlink_survives_install_and_uninstall(self):
+        target = self.link(self.settings, "settings.json", '{"model": "opus"}')
+        self.install()
+        self.assertTrue(os.path.islink(self.settings))
+        with open(target) as fh:
+            self.assertIn("/bin/notify.sh", fh.read())
+        self.run_script(UNINSTALL)
+        self.assertTrue(os.path.islink(self.settings))
+        with open(target) as fh:
+            self.assertEqual(json.load(fh), {"model": "opus"})
+
+    def test_config_symlink_survives_a_token_being_added(self):
+        target = self.link(self.config, "config.env", 'WS_PORT="23999"\n')
+        self.install("--port", "24002")
+        self.assertTrue(os.path.islink(self.config))
+        with open(target) as fh:
+            text = fh.read()
+        self.assertIn('WS_PORT="24002"', text)
+        self.assertIn("TOKEN=", text)
+
+
 class ConfigEdits(InstallCase):
     def write_config(self, text):
         os.makedirs(os.path.dirname(self.config), exist_ok=True)
@@ -202,7 +257,7 @@ class ConfigEdits(InstallCase):
         self.assertEqual(self.config_value("TOKEN"), "abcdef")
 
     def test_an_exported_token_does_not_count_as_configured(self):
-        self.write_config('WS_PORT="22323"\n')
+        self.write_config('WS_PORT="23999"\n')
         self.env["TOKEN"] = "from-the-environment"
         self.install()
         self.assertNotEqual(self.config_value("TOKEN"), "from-the-environment")

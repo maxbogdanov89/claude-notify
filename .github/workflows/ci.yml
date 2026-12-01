@@ -26,10 +26,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      # macOS: the scripts must run on the bash 3.2 that ships with it, not the Homebrew
+      # bash 5 the runner puts first on PATH. The shim makes `#!/usr/bin/env bash` find it.
+      - name: Use the system bash 3.2
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32" && ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
+          echo "$RUNNER_TEMP/bash32" >> "$GITHUB_PATH"
       - name: Unit and integration tests
         working-directory: tests
         timeout-minutes: 8
-        run: python -m unittest -v
+        run: |
+          bash --version | head -1
+          python -m unittest -v
       - name: setup.sh dry run
         run: ./setup.sh example-host --dry-run
 
@@ -46,6 +55,8 @@ jobs:
         run: pipx run ruff check .
       - name: eslint
         run: npx --yes eslint@9 extension
+      - name: extension tests
+        run: node --test tests/js/*.test.mjs
       - name: Claude Code plugin manifest
         run: npx --yes @anthropic-ai/claude-code plugin validate .
       - name: PSScriptAnalyzer

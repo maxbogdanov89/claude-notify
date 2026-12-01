@@ -17,9 +17,12 @@ Hardening from an independent review of 1.1.0.
   host another user could pre-create the old paths and redirect writes. The macOS tunnel log
   moved to `~/Library/Logs`.
 - DNS rebinding: requests whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` get 403.
-- Resource limits: request heads must arrive within 5 s in total, at most 32 connections may
-  be in the handshake at once, at most 16 browsers may be connected, and the accept loop
-  backs off instead of exiting when file descriptors run out.
+- Resource limits: a request head and a request body must each arrive within 5 s in total,
+  at most 32 connections wait for their request at once (a new one evicts the oldest, so idle
+  sockets cannot lock the hooks out), at most 16 browsers may be connected, and the accept
+  loop backs off instead of exiting when file descriptors run out.
+- A browser that has sent nothing for 45 s — no keepalive, no pong — is dropped, so a
+  vanished laptop does not hold one of the 16 slots.
 - A browser that stops reading is dropped after a 5 s send timeout; before, it froze delivery
   to every other browser.
 - `install.sh` and `uninstall.sh` touch only hook items whose command is exactly this
@@ -55,6 +58,14 @@ Hardening from an independent review of 1.1.0.
 - `setup.sh` stops at the first failing step. `setup.ps1` judges `ssh`/`scp` by exit code
   (Windows PowerShell 5.1 turned any stderr line into a terminating error) and runs the
   forward in a hidden PowerShell loop that brings it back 15 s after it drops.
+- On its first start, 1.2 drops port and token values that 1.1's options page saved next to
+  a `config.local.json`; 1.1 stored them on every Save, and they would have shadowed every
+  later setup run. Without the file, saved values are kept.
+- `settings.json` and `config.env` symlinked from a dotfiles repository stay symlinks; the
+  target is rewritten.
+- The Windows forward logs to `%LOCALAPPDATA%\claude-notify\tunnel.log`.
+- `uninstall.sh` refuses arguments, so `uninstall.sh --help` prints help instead of
+  uninstalling.
 - Hook commands are shell-quoted, so a project path with spaces works.
 
 ## [1.1.0] - 2026-12-01

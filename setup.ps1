@@ -142,12 +142,37 @@ $sshExe = (Get-Command ssh).Source
 $sshArgs = "-N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 " +
            "-o ServerAliveCountMax=3 -L ${LocalPort}:127.0.0.1:${LocalPort} $DevHost"
 # Task Scheduler restarts a task only when it fails to start, not when ssh exits later (dev
-# host rebooted, laptop changed network), and ssh run directly gets a console window. A hidden
-# PowerShell loop fixes both: no window, and the forward comes back 15 seconds after it drops.
-$loop = "while (`$true) { & '$sshExe' $sshArgs; Start-Sleep -Seconds 15 }"
+# host rebooted, laptop changed network), and ssh run directly gets a console window. A small
+# script run hidden fixes both: no window, and the forward comes back 15 seconds after it
+# drops. It also keeps what ssh says - a refused host key or login fails silently otherwise.
+$TunnelDir    = Join-Path $env:LOCALAPPDATA 'claude-notify'
+$TunnelScript = Join-Path $TunnelDir 'tunnel.ps1'
+$TunnelLog    = Join-Path $TunnelDir 'tunnel.log'
+function ConvertTo-Quoted([string] $Text) { "'" + $Text.Replace("'", "''") + "'" }
+$tunnelBody = @"
+# Written by claude-notify setup.ps1: keeps the SSH port forward up. Re-run setup to change it.
+`$log = $(ConvertTo-Quoted $TunnelLog)
+while (`$true) {
+    if ((Test-Path `$log) -and (Get-Item `$log).Length -gt 1MB) { Move-Item `$log (`$log + '.old') -Force }
+    Add-Content -Path `$log -Value ("{0} starting: ssh $sshArgs" -f (Get-Date -Format s))
+    & $(ConvertTo-Quoted $sshExe) $($sshArgs -split ' ' | ForEach-Object { ConvertTo-Quoted $_ }) 2>&1 |
+        ForEach-Object { Add-Content -Path `$log -Value "  `$_" }
+    Add-Content -Path `$log -Value ("{0} ssh exited with {1}, retrying in 15s" -f (Get-Date -Format s), `$LASTEXITCODE)
+    Start-Sleep -Seconds 15
+}
+"@
+# Checked on every run, dry runs included, so CI catches a quoting slip in the generated code.
+$parseErrors = $null
+[System.Management.Automation.Language.Parser]::ParseInput($tunnelBody, [ref]$null, [ref]$parseErrors) | Out-Null
+if ($parseErrors) { Exit-WithError "internal: the generated tunnel script does not parse: $($parseErrors[0].Message)" }
 Invoke-Step {
+    New-Item -ItemType Directory -Path $TunnelDir -Force | Out-Null
+    # UTF-8 with a BOM: Windows PowerShell 5.1 misreads a BOM-less file, and the paths in it
+    # contain the user name, which need not be ASCII.
+    [System.IO.File]::WriteAllText($TunnelScript, $tunnelBody, (New-Object System.Text.UTF8Encoding $true))
     $action  = New-ScheduledTaskAction -Execute 'powershell.exe' `
-                   -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"$loop`""
+                   -Argument ("-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass " +
+                              "-File `"$TunnelScript`"")
     $trigger = New-ScheduledTaskTrigger -AtLogOn
     # Covers the loop itself dying, e.g. PowerShell killed by hand.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries `
@@ -158,7 +183,7 @@ Invoke-Step {
         -Settings $settings -Description 'claude-notify SSH port forward' | Out-Null
     Start-ScheduledTask -TaskName $TaskName
     Start-Sleep -Seconds 3
-} "would register and start the scheduled task '$TaskName' running: ssh $sshArgs"
+} "would write $TunnelScript and register the scheduled task '$TaskName' running it: ssh $sshArgs"
 Write-Detail "task '$TaskName' registered"
 
 # -- 5. extension ------------------------------------------------------------
@@ -193,7 +218,7 @@ Load the extension:
   changes to the project, press Reload on the extension's card and you are up to date.
   If the extension was already loaded, press Reload now so it picks up the token.
 
-Manage the port forward:
+Manage the port forward (what ssh says is in $TunnelLog):
   Start-ScheduledTask  -TaskName $TaskName
   Stop-ScheduledTask   -TaskName $TaskName
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:`$false
