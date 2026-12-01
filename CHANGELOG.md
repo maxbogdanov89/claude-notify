@@ -6,6 +6,57 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
+Hardening from an independent review of 1.1.0.
+
+### Security
+- Runtime files (pid file, server log, the hooks' per-session timestamps) moved from
+  predictable paths under `/tmp` to a per-user `0700` directory — `$XDG_RUNTIME_DIR` or
+  `~/.local/state` — that is refused if it is a symlink or owned by someone else. On a shared
+  host another user could pre-create the old paths and redirect writes. The macOS tunnel log
+  moved to `~/Library/Logs`.
+- DNS rebinding: requests whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` get 403.
+- Resource limits: request heads must arrive within 5 s in total, at most 32 connections may
+  be in the handshake at once, at most 16 browsers may be connected, and the accept loop
+  backs off instead of exiting when file descriptors run out.
+- A browser that stops reading is dropped after a 5 s send timeout; before, it froze delivery
+  to every other browser.
+- `install.sh` and `uninstall.sh` touch only hook items whose command is exactly this
+  project's `bin/notify.sh start|done|input`. Before, they removed any hook group that
+  mentioned a `bin/notify.sh`, including other tools' hooks sharing the group.
+- `setup.ps1` no longer copies the laptop's `extension\config.local.json` (with the token) to
+  the dev host.
+- Logged notification bodies are truncated to 80 characters.
+
+### Added
+- `serverctl.sh rotate-token`: new token, server restarted, old token refused at once.
+- The options page shows where the port and the token come from, and **Use the values from
+  setup** drops manual overrides.
+- `notify-server.py --pid-file`, written once the port is bound and removed on exit.
+
+### Changed
+- The extension keeps its service worker alive by sending a small text message every 20 s.
+  Server pings never reached the worker, so they could not do that; they now only detect
+  browsers that vanished.
+- With the systemd unit installed, `serverctl.sh start|stop|restart|log` go through
+  `systemctl --user` and `journalctl`; before, `install.sh` could not restart a
+  systemd-managed server and the old token stayed live.
+- A port held by another program or another user's server is reported, with the fix
+  (`install.sh --port N`), instead of the start failing silently.
+- `~/.config/claude-notify/config.env` now wins over a `config.env` in the project, and
+  `install.sh` moves a pre-1.1 project config there, so the plugin's hooks and a checkout
+  always read the same file.
+- Config edits (`install.sh`, `rotate-token`) rewrite one key whatever its quoting and add it
+  when missing; `install.sh --port` used to do nothing on a config without a `WS_PORT` line.
+  Variables such as `TOKEN` exported in the environment no longer leak into the config.
+- Extension overrides are stored only when they differ from `config.local.json`, so
+  re-running setup takes effect; the port moved from `storage.sync` to `storage.local`.
+- `setup.sh` stops at the first failing step. `setup.ps1` judges `ssh`/`scp` by exit code
+  (Windows PowerShell 5.1 turned any stderr line into a terminating error) and runs the
+  forward in a hidden PowerShell loop that brings it back 15 s after it drops.
+- Hook commands are shell-quoted, so a project path with spaces works.
+
 ## [1.1.0] - 2026-12-01
 
 ### Security
@@ -67,6 +118,7 @@ All notable changes to this project are documented here. The format follows
   both machines, including a port forward that survives reboots (launchd, systemd, scheduled
   task).
 
-[Unreleased]: https://github.com/maxbogdanov89/claude-notify/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/maxbogdanov89/claude-notify/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/maxbogdanov89/claude-notify/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/maxbogdanov89/claude-notify/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/maxbogdanov89/claude-notify/releases/tag/v1.0.0

@@ -122,7 +122,12 @@ port forward, the extension, and the token to paste into the extension's options
 | `TEXT_DONE` | `Task finished` | Body of the "turn finished" notification |
 | `TEXT_INPUT` | `Needs your input` | Fallback body when Claude does not say why it is waiting |
 
-After changing `WS_PORT` or `TOKEN`, run `bin/serverctl.sh restart`.
+After changing `WS_PORT` or `TOKEN` by hand, run `bin/serverctl.sh restart`. To replace the
+token, `bin/serverctl.sh rotate-token` does both.
+
+On a dev host shared with other people, each user needs a port of their own:
+`install.sh --port 22324` (and `setup.sh <host> --port 22324` on the laptop). A port that is
+already taken is reported when the server starts.
 
 ## Day-to-day
 
@@ -131,6 +136,7 @@ After changing `WS_PORT` or `TOKEN`, run `bin/serverctl.sh restart`.
 | dev host | `bin/serverctl.sh status` | Is the server up, how many browsers are connected |
 | dev host | `bin/serverctl.sh enable` | Run the server as a systemd user unit, across reboots |
 | dev host | `bin/serverctl.sh token` | Print the token for the extension's options page |
+| dev host | `bin/serverctl.sh rotate-token` | Replace the token; the old one stops working at once |
 | dev host | `selftest.sh` | Config, hooks, server, browser, and one real notification |
 | laptop | `curl http://127.0.0.1:22323/health` | Is the forward up, and which host answers |
 | laptop | extension options page | Connection state, tunnel probe, test notification |

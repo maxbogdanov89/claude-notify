@@ -11,7 +11,8 @@ sequenceDiagram
     E->>S: WebSocket ?token=… over the SSH local forward
     S-->>E: {"event":"hello"}
     loop every 20 s
-        S-->>E: ping (keeps the MV3 service worker alive)
+        E->>S: {"event":"keepalive"} (keeps the MV3 service worker alive)
+        S-->>E: ping (notices a browser that vanished)
     end
     CC->>H: UserPromptSubmit → notify.sh start
     Note over H: records the start time per session
@@ -58,11 +59,18 @@ sleep, network changes and dev host reboots.
 ### Keeping an MV3 service worker alive
 
 Manifest V3 service workers are terminated after about 30 seconds without events, which
-would normally rule out a long-lived socket. Since Chrome 116, WebSocket traffic counts as
-activity, so the server pings every 20 seconds and the worker stays up without polling
-(hence `minimum_chrome_version: 116`). A `chrome.alarms` alarm every 30 seconds is the
-backstop: if the worker was killed anyway (browser restart, suspended laptop), the alarm
-wakes it and it reconnects with exponential backoff.
+would normally rule out a long-lived socket. Since Chrome 116, sending or receiving a
+WebSocket *message* resets that timer (hence `minimum_chrome_version: 116`). Ping and pong
+frames do not count: the browser's network stack answers them and the worker never sees
+them. So the worker sends a tiny text message every 20 seconds itself — Chrome's documented
+pattern — and the server reads and ignores it. The server's own pings only detect a browser
+that vanished without closing (a sleeping laptop, a dropped forward). A `chrome.alarms` alarm
+every 30 seconds is the backstop: if the worker was killed anyway (browser restart,
+suspended laptop), the alarm wakes it and it reconnects with exponential backoff.
+
+The keepalive goes from the extension to the server, not the other way, for compatibility as
+well: an extension older than the server would show any unexpected text message as a
+notification.
 
 The reconnect logic guards against a subtle leak: when a socket is replaced, the old one's
 `onclose` can fire *after* the new socket has been stored, and would null it out, orphaning a
@@ -102,14 +110,36 @@ The server implements the small part of RFC 6455 it needs — the handshake, fra
 directions, masking, ping/pong and close — on top of `socket` and `threading`. It runs on any
 Python 3.9+ that ships with the dev host, with nothing to `pip install`. Each connection has
 a send lock, because the broadcast, the pinger and ping replies write from different
-threads, and two interleaved `sendall()` calls would corrupt the stream. Client frames and
-request bodies are capped at 64 KiB, and the cap is checked against the declared length
-before anything is read.
+threads, and two interleaved `sendall()` calls would corrupt the stream.
+
+Anything that can reach a loopback port can misbehave, so every resource is bounded: client
+frames and request bodies are capped at 64 KiB (checked against the declared length before
+anything is read); a request head must arrive within 5 seconds in total, so a client that
+drips one byte at a time cannot hold a thread; at most 32 connections may be in the
+handshake at once; and a browser that stops reading is dropped after a 5-second send timeout
+instead of stalling the broadcast for everyone else. The accept loop survives running out of
+file descriptors by backing off instead of exiting.
 
 ### Where the config lives
 
 `~/.config/claude-notify/config.env`, outside the project. The Claude Code plugin is
 installed into a versioned cache directory that is replaced on every update, so a config
 kept next to the code would be lost; the plugin's hooks and a server started from a separate
-checkout also need to agree on one file. A `config.env` in the project folder, where 1.0
-kept it, is still honoured.
+checkout also need to agree on one file, so that location always wins. A `config.env` in the
+project folder, where 1.0 kept it, is read only when the shared one does not exist, and
+`install.sh` moves it over. Edits go through one helper that rewrites a single key whatever
+its quoting, through a temporary file and a rename.
+
+Runtime files — the pid file, the server log and the hooks' per-session timestamps — live in
+`$XDG_RUNTIME_DIR/claude-notify`, or `~/.local/state/claude-notify` where that is not set,
+created `0700` and refused if it turns out to be a symlink or someone else's. A predictable
+path under a shared `/tmp` would let another user plant a symlink where the log is written.
+
+### Who owns the server process
+
+The server writes its own pid file once it has bound the port. Two `serverctl.sh ensure`
+calls racing at session start therefore cannot leave a pid file pointing at the loser, which
+exits as soon as its `bind()` fails. With the systemd unit installed, `serverctl.sh`
+delegates start, stop, restart and logs to `systemctl --user` and `journalctl`, so the two
+never fight over the port. On a host shared with other users, a port taken by someone else's
+server is reported with the fix (`install.sh --port N`) instead of failing silently.

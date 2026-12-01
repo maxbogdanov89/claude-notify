@@ -18,11 +18,11 @@ curl http://127.0.0.1:22323/health
 ```
 
 ```json
-{"clients": 1, "host": "my-dev-box", "pid": 12345, "version": "1.1.0", "auth": true}
+{"clients": 1, "host": "my-dev-box", "pid": 12345, "version": "1.2.0", "auth": true}
 ```
 
 - **Connection refused** — the forward is down. Check whatever holds it:
-  - macOS: `tail /tmp/com.claude-notify.tunnel.err`
+  - macOS: `tail ~/Library/Logs/com.claude-notify.tunnel.err`
   - Linux: `systemctl --user status claude-notify-tunnel.service`
   - Windows: Task Scheduler → `claude-notify-tunnel`
   - or run it in the foreground to see ssh's own error:
@@ -48,9 +48,22 @@ answering itself.
   host's. Print the right one with `bin/serverctl.sh token` on the dev host and paste it, or
   re-run `setup.sh`.
 - **tunnel: nothing listening** — back to step 2.
+- **Port or token "set on this page"** but setup has since changed them — press **Use the
+  values from setup** to drop the manual override.
 - **service worker not responding** — click **service worker** on the extension's card in
   `chrome://extensions` and read its Console; a startup error there is why it never
   connects.
+
+## "port … is already taken"
+
+`bin/serverctl.sh start` found something else listening on the port — most often another
+user on the same dev host running claude-notify on the default one. Pick a free port for
+yourself on both ends:
+
+```bash
+~/claude-notify/install.sh --port 22324                 # dev host
+./setup.sh my-dev-box --port 22324                      # laptop
+```
 
 ## The extension and the project are on different machines
 
