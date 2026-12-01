@@ -38,8 +38,8 @@ flowchart LR
 
 Nothing connects *to* your laptop. It reaches out over the SSH access you already have, and
 the server listens on loopback only. Because the terminal is not involved at all, it works the
-same in a JetBrains IDE terminal (where it is used daily), VS Code or Cursor over Remote-SSH,
-tmux, or a plain `ssh` session.
+same in a JetBrains IDE terminal (the setup it was built for), VS Code or Cursor over
+Remote-SSH, tmux, or a plain `ssh` session.
 
 ### Why not a push service?
 
