@@ -22,11 +22,20 @@ Who may talk to it:
     "Authorization: Bearer <token>", and a WebSocket needs ?token=<token>. On a host shared
     with other users, that is what keeps them from reading or forging your notifications.
 
-The server pings each WebSocket every PING_SECONDS. That is not just a liveness check: an
-MV3 service worker is killed after ~30s idle, and WebSocket activity resets that timer, so
-the ping is what keeps the extension alive without polling.
+  * No DNS-rebinding page: the Host header must name the loopback interface.
 
-Usage:  notify-server.py [--config PATH] [--port 22323] [--host 127.0.0.1]
+The server pings every WebSocket every PING_SECONDS, so a browser that vanished without a
+close (laptop asleep, forward dropped) is noticed and forgotten. It does not keep the
+extension alive: pings are answered inside the browser's network stack and never reach the
+service worker. The extension does that itself by sending a small text message every 20s,
+which the server reads and ignores.
+
+Robustness against a misbehaving local client: at most MAX_PENDING connections may be in the
+handshake at once, request headers must arrive within HEADER_SECONDS, frames and bodies are
+capped at MAX_MESSAGE, and a browser that stops reading is dropped after SEND_TIMEOUT instead
+of stalling delivery to everyone else.
+
+Usage:  notify-server.py [--config PATH] [--port 22323] [--host 127.0.0.1] [--pid-file PATH]
 """
 
 import argparse
@@ -35,6 +44,7 @@ import hashlib
 import hmac
 import json
 import os
+import signal
 import socket
 import struct
 import sys
@@ -42,17 +52,23 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 PING_SECONDS = 20
 MAX_MESSAGE = 64 * 1024          # request bodies and client frames; notifications are tiny
+MAX_PENDING = 32                 # connections still in the handshake / a plain HTTP request
+MAX_CLIENTS = 16                 # authorised browsers
+HEADER_SECONDS = 5               # the whole request head must arrive within this
+SEND_TIMEOUT = 5                 # a browser that does not take a frame within this is dropped
 EXTENSION_ORIGIN = "chrome-extension://"
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 
 # Close codes. 4000-4999 are reserved for applications; 4401 mirrors HTTP 401 so the
 # extension can tell "wrong token" from "nobody listening".
 CLOSE_NORMAL = 1000
 CLOSE_TOO_BIG = 1009
+CLOSE_TRY_LATER = 1013
 CLOSE_BAD_TOKEN = 4401
 
 clients = []
@@ -117,7 +133,12 @@ def ws_read_frame(sock, limit=MAX_MESSAGE):
     def recv_exact(n):
         buf = b""
         while len(buf) < n:
-            chunk = sock.recv(n - len(buf))
+            try:
+                chunk = sock.recv(n - len(buf))
+            except socket.timeout:
+                # The socket's timeout exists for sends. A quiet browser is normal, and giving
+                # up halfway through a frame would desynchronise the stream.
+                continue
             if not chunk:
                 return None
             buf += chunk
@@ -159,7 +180,8 @@ def ws_accept_key(key: str) -> str:
 class Client:
     """One browser connection. Frames come from three threads — the broadcast, the pinger
     and the socket's own reader answering pings — so every write goes through one lock;
-    two interleaved sendall() calls would corrupt the stream."""
+    two interleaved sendall() calls would corrupt the stream. The socket has SEND_TIMEOUT, so
+    a client that stops reading raises instead of holding the lock forever."""
 
     def __init__(self, sock, addr):
         self.sock = sock
@@ -197,18 +219,19 @@ def broadcast(message: dict) -> int:
             delivered += 1
         except OSError:
             drop(client)
-    log("notify %r -> %d client(s)" % (message.get("body"), delivered))
+    log("notify %r -> %d client(s)" % (str(message.get("body"))[:80], delivered))
     return delivered
 
 
 def pinger():
+    frame = ws_frame(b"", 0x9)
     while True:
         time.sleep(PING_SECONDS)
         with clients_lock:
             targets = list(clients)
         for client in targets:
             try:
-                client.send(ws_frame(b"", 0x9))
+                client.send(frame)
             except OSError:
                 drop(client)
 
@@ -216,8 +239,15 @@ def pinger():
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
 def read_request(sock):
+    """Reads the request head. The deadline covers the whole head, not each recv(), so a
+    client dripping one byte at a time cannot hold the connection open."""
+    deadline = time.monotonic() + HEADER_SECONDS
     buf = b""
     while b"\r\n\r\n" not in buf:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None, None, b""
+        sock.settimeout(remaining)
         chunk = sock.recv(4096)
         if not chunk:
             return None, None, b""
@@ -244,6 +274,15 @@ def http_reply(sock, status, body=b"", ctype="application/json"):
     )
 
 
+def host_allowed(headers):
+    """Only the loopback names. A page that rebinds its own domain to 127.0.0.1 still sends
+    its domain as Host, and must not be able to read even /health. The port is not compared:
+    a forward may map any laptop port onto the server's."""
+    host = headers.get("host", "")
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    return name.lower() in LOOPBACK_HOSTS
+
+
 def token_matches(expected, given):
     if not expected:
         return True
@@ -253,10 +292,39 @@ def token_matches(expected, given):
 class Server:
     def __init__(self, token=""):
         self.token = token
+        self.pending = threading.BoundedSemaphore(MAX_PENDING)
+
+    def serve(self, srv):
+        while True:
+            try:
+                sock, addr = srv.accept()
+            except OSError as exc:
+                # EMFILE and friends: wait for connections to drain instead of dying.
+                log("accept failed: %s" % exc)
+                time.sleep(0.5)
+                continue
+            if not self.pending.acquire(blocking=False):
+                sock.close()
+                continue
+            try:
+                threading.Thread(target=self.handle, args=(sock, addr), daemon=True).start()
+            except RuntimeError as exc:
+                log("cannot start a thread: %s" % exc)
+                sock.close()
+                self.pending.release()
 
     def handle(self, sock, addr):
+        """Owns one slot of self.pending until the request is answered or the socket has
+        become an authorised WebSocket, which then lives outside the cap."""
+        released = False
+
+        def release():
+            nonlocal released
+            if not released:
+                released = True
+                self.pending.release()
+
         try:
-            sock.settimeout(10)
             request_line, headers, rest = read_request(sock)
             if not request_line:
                 sock.close()
@@ -265,16 +333,22 @@ class Server:
             target = urlsplit(tail.split(" ")[0])
             path = target.path
 
+            sock.settimeout(SEND_TIMEOUT)
             origin = headers.get("origin")
             if origin is not None and not origin.startswith(EXTENSION_ORIGIN):
-                log("refused origin %r" % origin)
+                log("refused origin %r" % origin[:100])
                 http_reply(sock, "403 Forbidden", b'{"error":"origin not allowed"}')
+                sock.close()
+                return
+            if not host_allowed(headers):
+                log("refused host %r" % headers.get("host", "")[:100])
+                http_reply(sock, "403 Forbidden", b'{"error":"host not allowed"}')
                 sock.close()
                 return
 
             if headers.get("upgrade", "").lower() == "websocket":
                 given = parse_qs(target.query).get("token", [""])[0]
-                self.websocket(sock, addr, headers, token_matches(self.token, given))
+                self.websocket(sock, addr, headers, token_matches(self.token, given), release)
                 return
 
             if method == "POST" and path == "/notify":
@@ -305,6 +379,8 @@ class Server:
                 sock.close()
             except OSError:
                 pass
+        finally:
+            release()
 
     def notify(self, sock, headers, rest):
         auth = headers.get("authorization", "")
@@ -339,7 +415,7 @@ class Server:
         http_reply(sock, "200 OK", json.dumps({"ok": True, "delivered": delivered}).encode())
         sock.close()
 
-    def websocket(self, sock, addr, headers, authorized):
+    def websocket(self, sock, addr, headers, authorized, release):
         key = headers.get("sec-websocket-key", "")
         if not key:
             http_reply(sock, "400 Bad Request", b'{"error":"missing Sec-WebSocket-Key"}')
@@ -361,11 +437,20 @@ class Server:
                 sock.close()
             return
 
-        sock.settimeout(None)
         client = Client(sock, addr)
         with clients_lock:
-            clients.append(client)
+            full = len(clients) >= MAX_CLIENTS
+            if not full:
+                clients.append(client)
             total = len(clients)
+        if full:
+            log("browser from %s refused: %d clients already" % (addr[0], total))
+            try:
+                sock.sendall(ws_close_frame(CLOSE_TRY_LATER, "too many clients"))
+            finally:
+                sock.close()
+            return
+        release()
         log("browser connected from %s (%d total)" % (addr[0], total))
         try:
             client.send(ws_frame(json.dumps(
@@ -382,6 +467,7 @@ class Server:
                     break
                 if opcode == 0x9:      # ping -> pong
                     client.send(ws_frame(payload, 0xA))
+                # Text frames are the extension's keepalives: read and ignored.
         except FrameTooBig:
             try:
                 client.send(ws_close_frame(CLOSE_TOO_BIG, "message too big"))
@@ -400,6 +486,7 @@ def main(argv=None):
     ap.add_argument("--config", help="config.env to read WS_PORT and TOKEN from")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, help="overrides WS_PORT from the config")
+    ap.add_argument("--pid-file", help="written once the port is bound, removed on exit")
     ap.add_argument("--version", action="version", version="%(prog)s " + __version__)
     args = ap.parse_args(argv)
 
@@ -409,20 +496,37 @@ def main(argv=None):
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((args.host, port))
+    try:
+        srv.bind((args.host, port))
+    except OSError as exc:
+        log("cannot listen on %s:%d: %s" % (args.host, port, exc))
+        sys.exit(1)
     srv.listen(16)
     log("claude-notify %s listening on %s:%d (%s)" % (
         __version__, args.host, port,
         "token required" if token else "NO TOKEN — any local user can connect"))
 
-    server = Server(token)
+    # Written only after bind() succeeded: of two servers racing for the port, the one that
+    # lost exits before it could overwrite the winner's PID.
+    if args.pid_file:
+        with open(args.pid_file, "w") as fh:
+            fh.write("%d\n" % os.getpid())
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
     threading.Thread(target=pinger, daemon=True).start()
     try:
-        while True:
-            sock, addr = srv.accept()
-            threading.Thread(target=server.handle, args=(sock, addr), daemon=True).start()
-    except KeyboardInterrupt:
+        Server(token).serve(srv)
+    except (KeyboardInterrupt, SystemExit):
         log("bye")
+    finally:
+        if args.pid_file:
+            try:
+                with open(args.pid_file) as fh:
+                    mine = fh.read().strip() == str(os.getpid())
+                if mine:
+                    os.unlink(args.pid_file)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

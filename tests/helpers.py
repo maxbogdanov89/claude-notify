@@ -53,8 +53,9 @@ def wait_for_port(port, timeout=5.0):
 class ServerProcess:
     """Runs the real server as a subprocess on a free port, with its own config file."""
 
-    def __init__(self, token=""):
+    def __init__(self, token="", args=()):
         self.token = token
+        self.args = list(args)
         self.port = free_port()
         self.dir = tempfile.TemporaryDirectory()
         self.config = os.path.join(self.dir.name, "config.env")
@@ -62,9 +63,11 @@ class ServerProcess:
             fh.write('WS_PORT="%d"\nTOKEN="%s"\n' % (self.port, token))
 
     def __enter__(self):
+        # The log goes to a file: a pipe nobody drains fills up and blocks the server.
+        self.log = open(os.path.join(self.dir.name, "server.log"), "wb")
         self.proc = subprocess.Popen(
-            [sys.executable, SERVER, "--config", self.config],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            [sys.executable, SERVER, "--config", self.config, *self.args],
+            stdout=subprocess.DEVNULL, stderr=self.log)
         wait_for_port(self.port)
         return self
 
@@ -74,25 +77,25 @@ class ServerProcess:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
-        self.proc.stderr.close()
+        self.log.close()
         self.dir.cleanup()
 
-    def request(self, method, path, body=None, headers=None):
+    def request(self, method, path, body=None, headers=None, timeout=5):
         """Returns (status, parsed JSON body)."""
         req = urllib.request.Request(
             "http://127.0.0.1:%d%s" % (self.port, path),
             data=body, method=method, headers=headers or {})
         try:
-            with urllib.request.urlopen(req, timeout=5) as res:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
                 return res.status, json.loads(res.read() or b"null")
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read() or b"null")
 
-    def notify(self, message, token=None):
+    def notify(self, message, token=None, timeout=5):
         headers = {"Content-Type": "application/json"}
         if token is not None:
             headers["Authorization"] = "Bearer " + token
-        return self.request("POST", "/notify", json.dumps(message).encode(), headers)
+        return self.request("POST", "/notify", json.dumps(message).encode(), headers, timeout)
 
     def health(self):
         return self.request("GET", "/health")[1]
@@ -101,8 +104,13 @@ class ServerProcess:
 class WSClient:
     """Just enough of RFC 6455 to test the server: handshake, masked writes, frame reads."""
 
-    def __init__(self, port, token="", origin=None):
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+    def __init__(self, port, token="", origin=None, rcvbuf=None):
+        self.sock = socket.socket()
+        if rcvbuf:
+            # Set before connecting, so the window the server sees is small from the start.
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+        self.sock.settimeout(5)
+        self.sock.connect(("127.0.0.1", port))
         key = base64.b64encode(os.urandom(16)).decode()
         query = "?token=" + token if token else ""
         lines = ["GET /%s HTTP/1.1" % query, "Host: 127.0.0.1:%d" % port,

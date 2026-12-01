@@ -84,8 +84,8 @@ class Scripts(unittest.TestCase):
 
     def test_server_needs_nothing_outside_the_standard_library(self):
         imports = re.findall(r"^(?:import|from) (\w+)", read("server", "notify-server.py"), re.M)
-        allowed = {"argparse", "base64", "hashlib", "hmac", "json", "os", "socket", "struct",
-                   "sys", "threading", "time", "urllib"}
+        allowed = {"argparse", "base64", "hashlib", "hmac", "json", "os", "signal", "socket",
+                   "struct", "sys", "threading", "time", "urllib"}
         self.assertLessEqual(set(imports), allowed)
 
 

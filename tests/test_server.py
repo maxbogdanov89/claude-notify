@@ -1,12 +1,20 @@
 """Black-box tests: the real server process, spoken to over real sockets."""
 
 import json
+import os
+import signal
 import socket
 import struct
+import subprocess
+import sys
+import tempfile
 import time
+import types
 import unittest
+import urllib.error
+from unittest import mock
 
-from helpers import ServerProcess, WSClient
+from helpers import SERVER, ServerProcess, WSClient, load_server_module
 
 TOKEN = "test-token-123"
 EXTENSION = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
@@ -174,6 +182,140 @@ class Protocol(unittest.TestCase):
                 client.close()
             self.assertEqual(wait_for_clients(server, 0), 0)
 
+
+class DnsRebinding(unittest.TestCase):
+    """A page whose domain was rebound to 127.0.0.1 still sends that domain as Host."""
+
+    def raw_get(self, port, host):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            sock.sendall(("GET /health HTTP/1.1\r\nHost: %s\r\n\r\n" % host).encode())
+            return sock.recv(4096).split(b"\r\n", 1)[0].decode()
+
+    def test_foreign_host_is_refused(self):
+        with ServerProcess(TOKEN) as server:
+            self.assertIn(" 403 ", self.raw_get(server.port, "evil.example:%d" % server.port))
+            self.assertIn(" 403 ", self.raw_get(server.port, "127.0.0.1.evil.example"))
+
+    def test_loopback_names_on_any_port_are_allowed(self):
+        with ServerProcess(TOKEN) as server:
+            for host in ("127.0.0.1:1", "localhost:22323", "LOCALHOST", "[::1]:9"):
+                self.assertIn(" 200 ", self.raw_get(server.port, host), host)
+
+
+class Robustness(unittest.TestCase):
+    def test_a_browser_that_stops_reading_does_not_block_the_others(self):
+        with ServerProcess(TOKEN) as server:
+            stuck = WSClient(server.port, TOKEN, EXTENSION, rcvbuf=4096)
+            good = WSClient(server.port, TOKEN, EXTENSION)
+            try:
+                good.read_json()
+                body = "x" * 60000
+                deadline = time.time() + 20
+                while server.health()["clients"] == 2 and time.time() < deadline:
+                    # Answers once the stuck browser is dropped, after SEND_TIMEOUT at most.
+                    self.assertEqual(server.notify({"body": body}, TOKEN, timeout=15)[0], 200)
+                    self.assertEqual(good.read_json()["body"], body)
+                self.assertEqual(server.health()["clients"], 1)
+                server.notify({"body": "still here"}, TOKEN)
+                self.assertEqual(good.read_json()["body"], "still here")
+            finally:
+                stuck.close()
+                good.close()
+
+    def test_idle_connections_cannot_lock_out_real_requests_for_good(self):
+        module = load_server_module()
+        with ServerProcess(TOKEN) as server:
+            idle = [socket.create_connection(("127.0.0.1", server.port))
+                    for _ in range(module.MAX_PENDING)]
+            try:
+                time.sleep(0.3)
+                with self.assertRaises((urllib.error.URLError, ConnectionError, OSError)):
+                    server.health()
+            finally:
+                for sock in idle:
+                    sock.close()
+            time.sleep(0.3)
+            self.assertEqual(server.health()["clients"], 0)
+
+    def test_a_request_head_that_never_ends_is_cut_off(self):
+        module = load_server_module()
+        with ServerProcess(TOKEN) as server:
+            with socket.create_connection(("127.0.0.1", server.port)) as sock:
+                sock.settimeout(0.5)
+                started = time.time()
+                sock.sendall(b"GET /health HTTP/1.1\r\n")
+                closed = False
+                while not closed and time.time() - started < module.HEADER_SECONDS + 5:
+                    try:
+                        sock.sendall(b"X")       # one byte at a time, never the blank line
+                        closed = sock.recv(1) == b""
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        closed = True
+                elapsed = time.time() - started
+        self.assertTrue(closed)
+        self.assertGreaterEqual(elapsed, module.HEADER_SECONDS - 1)
+
+    def test_pings_are_control_frames(self):
+        """A text frame would reach the extension as a notification; a ping never does."""
+        module = load_server_module()
+        sent = []
+
+        class Recorder:
+            def send(self, data):
+                sent.append(data)
+
+        calls = []
+
+        def fake_sleep(seconds):
+            calls.append(seconds)
+            if len(calls) > 1:
+                raise StopIteration
+
+        module.clients.append(Recorder())
+        with mock.patch.object(module, "time", types.SimpleNamespace(sleep=fake_sleep)):
+            with self.assertRaises(StopIteration):
+                module.pinger()
+        self.assertEqual(sent, [module.ws_frame(b"", 0x9)])
+        self.assertEqual(calls[0], module.PING_SECONDS)
+
+    def test_keepalive_text_from_the_browser_is_ignored(self):
+        with ServerProcess(TOKEN) as server:
+            client = WSClient(server.port, TOKEN, EXTENSION)
+            try:
+                client.read_json()
+                for _ in range(3):
+                    client.send_frame(b'{"event":"keepalive"}')
+                server.notify({"body": "after keepalives"}, TOKEN)
+                self.assertEqual(client.read_json()["body"], "after keepalives")
+                self.assertEqual(server.health()["clients"], 1)
+            finally:
+                client.close()
+
+
+class PidFile(unittest.TestCase):
+    def test_written_after_bind_and_removed_on_sigterm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = os.path.join(tmp, "server.pid")
+            with ServerProcess(TOKEN, ["--pid-file", pid_file]) as server:
+                with open(pid_file) as fh:
+                    self.assertEqual(int(fh.read()), server.proc.pid)
+                server.proc.send_signal(signal.SIGTERM)
+                server.proc.wait(timeout=5)
+            self.assertFalse(os.path.exists(pid_file))
+
+    def test_a_server_that_loses_the_port_leaves_the_pid_file_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = os.path.join(tmp, "server.pid")
+            with ServerProcess(TOKEN, ["--pid-file", pid_file]) as server:
+                loser = subprocess.run(
+                    [sys.executable, SERVER, "--config", server.config,
+                     "--pid-file", pid_file],
+                    capture_output=True, timeout=10)
+                self.assertEqual(loser.returncode, 1)
+                with open(pid_file) as fh:
+                    self.assertEqual(int(fh.read()), server.proc.pid)
 
 def wait_for_clients(server, expected, timeout=2.0):
     """The server forgets a client right after the close handshake, on its own thread."""
